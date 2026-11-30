@@ -87,6 +87,14 @@ window.SCALEPAD_UTILITIES = [
     status: 'ready',
   },
   {
+    id: 'template-responses',
+    name: 'Template response types',
+    description: 'Add a response type to an assessment template without losing its content or history.',
+    icon: 'grid',
+    accent: '#226093',
+    status: 'ready',
+  },
+  {
     id: 'controlmap-sync',
     name: 'ControlMap workstream sync',
     description: 'Review ControlMap risks and action items, then sync priorities into ScalePad CS.',

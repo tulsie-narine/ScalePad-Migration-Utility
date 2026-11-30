@@ -106,7 +106,7 @@ const lmx = {
   lookupClientsPage: ({ pageSize = 50, cursor } = {}) => lmxFetch(`/lifecycle-manager/v1/clients/lookup?page_size=${pageSize}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
   listUsers: () => lmxFetch('/lifecycle-manager/v1/users'),
   listTemplates: () => lmxFetch('/lifecycle-manager/v1/assessment-templates'),
-  getTemplate: (id) => lmxFetch(`/lifecycle-manager/v1/assessment-templates/${id}`),
+  getTemplate: (id) => lmxFetch(`/cs/v1/assessment-templates/${id}`),
   createTemplate: (body) => lmxFetch('/lifecycle-manager/v1/assessment-templates', { method: 'POST', body }),
   setQuestionPublicComment: (id, questionId, text) =>
     lmxFetch(`/lifecycle-manager/v1/assessments/${id}/questions/${questionId}/comment/public`, {
@@ -127,7 +127,7 @@ const lmx = {
   createInitiativeTemplate: (body) => lmxFetch('/lifecycle-manager/v1/initiative-templates', { method: 'POST', body }),
   listInitiativeTags: () => lmxFetch('/app/v1/tags?filter%5Bdomain%5D=eq%3AInitiative'),
   createTag: (body) => lmxFetch('/app/v1/tags', { method: 'POST', body }),
-  updateTemplate: (id, body) => lmxFetch(`/lifecycle-manager/v1/assessment-templates/${id}`, { method: 'PUT', body }),
+  updateTemplate: (id, body) => lmxFetch(`/cs/v1/assessment-templates/${id}`, { method: 'PUT', body }),
   listAssessments: (pageSize = 50) => lmxFetch(`/lifecycle-manager/v1/assessments?page_size=${pageSize}`),
   createAssessment: (body) => lmxFetch('/lifecycle-manager/v1/assessments', { method: 'POST', body }),
   getAssessment: (id) => lmxFetch(`/lifecycle-manager/v1/assessments/${id}`),
@@ -441,6 +441,99 @@ async function attempt(warnings, label, fn) {
     warnings.push(label + ': ' + error.message);
     return null;
   }
+}
+
+// ---------- Assessment template response types ----------
+// PUT /cs/v1/assessment-templates/{id} is an id-keyed upsert, not a rewrite: a category,
+// question or criterion sent with its existing id is updated in place, and one sent with a
+// null id is added. Every answer ever given points back at its template criterion id, so the
+// payload is built by round-tripping what GET returned rather than regenerating it — that is
+// what keeps remediation tips, scoring instructions, default comments, scope and custom
+// wording intact, and what keeps historical answers attached to their criteria.
+
+/** Echo a criterion back unchanged. Null comment fields are omitted, which the API preserves. */
+function echoCriterion(criterion) {
+  const out = {
+    assessment_template_criterion_id: criterion.assessment_template_criterion_id,
+    label_enum: criterion.label_enum,
+    description: criterion.description,
+  };
+  if (criterion.default_public_comment != null) out.default_public_comment = criterion.default_public_comment;
+  if (criterion.default_internal_comment != null) out.default_internal_comment = criterion.default_internal_comment;
+  if (criterion.follow_up_template != null) out.follow_up_template = criterion.follow_up_template;
+  return out;
+}
+
+/**
+ * Build the update payload that adds one response type to every question that lacks it.
+ * Returns { payload, stats } and touches nothing.
+ */
+function planTemplateResponse(template, options) {
+  const { labelEnum, description, defaultPublicComment, defaultInternalComment, labelTypeEnum } = options;
+  if (!labelEnum) throw new Error('A response label is required.');
+  const stats = { categories: 0, questions: 0, added: 0, alreadyPresent: 0, labelTypes: [] };
+  const labelTypes = new Set();
+  const categories = (template.categories || []).map((category) => {
+    stats.categories++;
+    return {
+      assessment_template_category_id: category.assessment_template_category_id,
+      title: category.title,
+      description: category.description ?? null,
+      is_question_weight_evenly_distributed: !!category.is_question_weight_evenly_distributed,
+      weight_in_percentage: category.weight_in_percentage ?? null,
+      scope: category.scope ?? null,
+      questions: (category.questions || []).map((question) => {
+        stats.questions++;
+        if (question.criterion_label_type_enum) labelTypes.add(question.criterion_label_type_enum);
+        const criteria = (question.criteria || []).map(echoCriterion);
+        if (criteria.some((c) => c.label_enum === labelEnum)) {
+          stats.alreadyPresent++;
+        } else {
+          const added = { assessment_template_criterion_id: null, label_enum: labelEnum, description: description || labelEnum };
+          if (defaultPublicComment) added.default_public_comment = defaultPublicComment;
+          if (defaultInternalComment) added.default_internal_comment = defaultInternalComment;
+          criteria.push(added);
+          stats.added++;
+        }
+        return {
+          assessment_template_question_id: question.assessment_template_question_id,
+          title: question.title,
+          description: question.description,
+          remediation_tips: question.remediation_tips ?? null,
+          criterion_label_type_enum: labelTypeEnum || question.criterion_label_type_enum || null,
+          criteria,
+          scoring_instructions: question.scoring_instructions ?? null,
+          weight_in_percentage: question.weight_in_percentage ?? null,
+          // GET returns whole tag objects; PUT takes ids. The one shape change in the round trip.
+          tag_ids: (question.tags || []).map((tag) => tag.tag_id).filter(Boolean),
+          scope: question.scope ?? null,
+        };
+      }),
+    };
+  });
+  stats.labelTypes = [...labelTypes];
+  return {
+    stats,
+    payload: {
+      assessment_template: {
+        title: template.title,
+        description: template.description,
+        is_category_weight_evenly_distributed: !!template.is_category_weight_evenly_distributed,
+        categories,
+      },
+    },
+  };
+}
+
+/** Preview (apply false) or carry out (apply true) adding a response type to a template. */
+async function addTemplateResponse({ templateId, apply = false, ...options }) {
+  const template = (await lmx.getTemplate(templateId))?.assessment_template;
+  if (!template) throw new Error('That assessment template could not be read.');
+  const { payload, stats } = planTemplateResponse(template, options);
+  if (!apply) return { stats, template };
+  if (!stats.added) return { stats, applied: false };
+  await lmx.updateTemplate(templateId, payload);
+  return { stats, applied: true };
 }
 
 // ---------- Cross-profile adoption ----------
@@ -1759,6 +1852,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await migratePropelProject(message.payload) });
         case 'LINK_PROPEL_FINDINGS':
           return sendResponse({ ok: true, data: await linkPropelFindings(message.payload) });
+        case 'TEMPLATE_GET':
+          return sendResponse({ ok: true, data: (await lmx.getTemplate(message.payload.templateId))?.assessment_template || null });
+        case 'TEMPLATE_ADD_RESPONSE':
+          return sendResponse({ ok: true, data: await addTemplateResponse(message.payload) });
         case 'PREFLIGHT_CLIENT':
           return sendResponse({ ok: true, data: await preflightClient(message.payload) });
         case 'GET_PROPEL_LEDGER':

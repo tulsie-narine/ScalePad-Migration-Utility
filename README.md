@@ -48,7 +48,7 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
 | **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
 
-It also includes three **ScalePad utilities**: Tenant migration, Client clean up and ControlMap workstream sync.
+It also includes four **ScalePad utilities**: Tenant migration, Client clean up, Template response types and ControlMap workstream sync.
 
 **Why it's different**
 
@@ -261,6 +261,21 @@ Removes data you no longer want. Handy after a test migration.
 - ⚠️ **Deletion is permanent.** You must tick the acknowledgement and type `DELETE` to confirm.
 
 <br clear="right">
+
+### Template response types
+
+Adds a response type (for example **Needs attention**) to an assessment template that is already in use, without rebuilding it.
+
+The template is read from ScalePad CS and written back with its own content: every category, question and response keeps its identifier, so remediation tips, scoring instructions, default comments, weights, scope, tags and custom wording are unchanged, and answers already recorded against each response stay attached to it. Only the new response is added, and only to questions that don't already have it.
+
+1. Pick the template. The panel shows its size and the responses already in use.
+2. **Download a backup** of the template as JSON.
+3. Enter the **response label** ScalePad expects, plus a description and optional default comments.
+4. **Preview** to see how many questions would change, then **Add response type**.
+
+> The label is ScalePad's own value (such as `NeedsAttention`), not the wording shown to clients. If you're not sure of it, create a throwaway template in ScalePad with the response you want and read the label from it — a label ScalePad doesn't recognise is rejected, and nothing is written.
+
+Run it again any time: questions that already have the response are left alone.
 
 ### ControlMap workstream sync
 

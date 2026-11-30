@@ -540,7 +540,172 @@ const UTILITY_RENDERERS = {
   'client-cleanup': renderCleanup,
   'controlmap-sync': renderControlMapSync,
   'tenant-migration': renderTenantMigration,
+  'template-responses': renderTemplateResponses,
 };
+
+// ----- Template response types -----
+// Adds one response (criterion) to every question of an assessment template that lacks it.
+// The payload is the template's own GET echoed back with ids intact, so nothing else moves
+// and the answers already recorded against each criterion stay attached.
+
+function templateResponseState() {
+  if (!state.tplResponses) {
+    state.tplResponses = {
+      list: null, loading: false, templateId: '', template: null,
+      label: '', description: '', publicComment: '', internalComment: '',
+      preview: null, busy: false, error: null, done: null, backedUp: false,
+    };
+  }
+  return state.tplResponses;
+}
+
+const rerenderTemplateResponses = () => {
+  if (state.view === 'utility' && state.utilityId === 'template-responses') renderUtility();
+};
+
+function currentResponseLabels(template) {
+  const counts = new Map();
+  for (const category of template?.categories || []) {
+    for (const question of category.questions || []) {
+      for (const criterion of question.criteria || []) {
+        counts.set(criterion.label_enum, (counts.get(criterion.label_enum) || 0) + 1);
+      }
+    }
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+async function loadTemplateResponseTemplate(id) {
+  const t = templateResponseState();
+  t.templateId = id;
+  t.template = null;
+  t.preview = null;
+  t.done = null;
+  t.backedUp = false;
+  t.error = null;
+  if (!id) return rerenderTemplateResponses();
+  t.busy = true;
+  rerenderTemplateResponses();
+  const res = await send({ type: 'TEMPLATE_GET', payload: { templateId: id } });
+  t.busy = false;
+  if (!res.ok) t.error = res.error;
+  else t.template = res.data;
+  rerenderTemplateResponses();
+}
+
+function downloadTemplateBackup() {
+  const t = templateResponseState();
+  if (!t.template) return;
+  const a = h('a', {
+    href: URL.createObjectURL(new Blob([JSON.stringify(t.template, null, 2)], { type: 'application/json' })),
+    download: 'assessment-template-' + t.templateId + '-' + new Date().toISOString().slice(0, 10) + '.json',
+  });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  t.backedUp = true;
+  rerenderTemplateResponses();
+}
+
+async function previewTemplateResponse() {
+  const t = templateResponseState();
+  if (!t.label.trim()) { t.error = 'Enter the response label exactly as ScalePad expects it.'; return rerenderTemplateResponses(); }
+  t.busy = true;
+  t.error = null;
+  t.done = null;
+  rerenderTemplateResponses();
+  const res = await send({ type: 'TEMPLATE_ADD_RESPONSE', payload: {
+    templateId: t.templateId, labelEnum: t.label.trim(), description: t.description.trim(),
+    defaultPublicComment: t.publicComment.trim(), defaultInternalComment: t.internalComment.trim(), apply: false,
+  } });
+  t.busy = false;
+  if (!res.ok) t.error = res.error; else t.preview = res.data.stats;
+  rerenderTemplateResponses();
+}
+
+async function applyTemplateResponse() {
+  const t = templateResponseState();
+  if (!t.preview?.added) return;
+  if (!confirm('Add the response "' + t.label.trim() + '" to ' + t.preview.added + ' question(s) in "' + (t.template?.title || '') + '"?\n\n'
+    + 'Existing questions, criteria and their ids are kept, so answers already recorded stay attached. This writes to ScalePad CS.')) return;
+  t.busy = true;
+  t.error = null;
+  rerenderTemplateResponses();
+  const res = await send({ type: 'TEMPLATE_ADD_RESPONSE', payload: {
+    templateId: t.templateId, labelEnum: t.label.trim(), description: t.description.trim(),
+    defaultPublicComment: t.publicComment.trim(), defaultInternalComment: t.internalComment.trim(), apply: true,
+  } });
+  t.busy = false;
+  if (!res.ok) { t.error = res.error; return rerenderTemplateResponses(); }
+  t.done = res.data.stats;
+  t.preview = null;
+  await recordEvent('Added a template response type', t.label.trim() + ' → ' + (t.template?.title || ''));
+  showToast('Added "' + t.label.trim() + '" to ' + res.data.stats.added + ' question' + (res.data.stats.added === 1 ? '' : 's') + '.');
+  await loadTemplateResponseTemplate(t.templateId);
+}
+
+function renderTemplateResponses() {
+  const t = templateResponseState();
+  if (!t.list && !t.loading) {
+    t.loading = true;
+    queueMicrotask(async () => {
+      const res = await send({ type: 'LIST_TEMPLATE_TITLES' });
+      t.loading = false;
+      t.list = res.ok ? res.data : [];
+      if (!res.ok) t.error = res.error;
+      rerenderTemplateResponses();
+    });
+  }
+
+  const select = h('select', { class: 'input', 'aria-label': 'Assessment template' });
+  select.appendChild(h('option', { value: '', text: t.loading ? 'Loading templates…' : 'Select a template…' }));
+  for (const tpl of t.list || []) select.appendChild(h('option', { value: tpl.id, text: tpl.title }));
+  select.value = t.templateId;
+  select.addEventListener('change', () => loadTemplateResponseTemplate(select.value));
+
+  const field = (label, key, placeholder, help) => {
+    const input = h('input', { class: 'input', type: 'text', value: t[key], placeholder, 'aria-label': label });
+    input.addEventListener('input', () => { t[key] = input.value; });
+    return h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), input,
+      help ? h('span', { class: 'field-help', text: help }) : '');
+  };
+
+  const labels = t.template ? currentResponseLabels(t.template) : [];
+  const questionCount = (t.template?.categories || []).reduce((n, c) => n + (c.questions || []).length, 0);
+
+  return h('div', {},
+    h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Choose a template' }),
+      h('p', { class: 'muted', text: 'The response is added to every question that does not already have it. Questions, categories, criteria and their ids are kept exactly as they are, so remediation tips, scoring instructions, default comments, weights, scope and tags survive, and answers already recorded stay attached to their response.' }),
+      h('div', { class: 'field', style: 'margin-top:10px' }, select),
+      t.template ? h('div', { style: 'margin-top:10px' },
+        h('p', { class: 'muted small', text: (t.template.categories || []).length + ' categories · ' + questionCount + ' questions' }),
+        h('p', { class: 'muted small', text: 'Responses in use: ' + (labels.length ? labels.map(([name, n]) => name + ' (' + n + ')').join(', ') : 'none') }),
+        h('button', { class: 'link-btn', type: 'button', onclick: downloadTemplateBackup },
+          t.backedUp ? 'Backup downloaded — download again' : 'Download a backup of this template first')) : ''),
+
+    t.template ? h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'New response type' }),
+      field('Response label', 'label', 'NeedsAttention', 'The label ScalePad expects, not the wording shown to clients. Create a throwaway template in ScalePad with this response and read its label if you are unsure — a label ScalePad does not recognise is rejected and nothing is written.'),
+      field('Description', 'description', 'Needs attention', 'Shown with the response on every question.'),
+      field('Default public comment', 'publicComment', 'Optional', 'Inserted into the client-facing comment when this response is chosen.'),
+      field('Default internal comment', 'internalComment', 'Optional', 'Internal equivalent, never shown to the client.'),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn btn-secondary', type: 'button', disabled: t.busy, onclick: previewTemplateResponse }, t.busy ? 'Working…' : 'Preview'),
+        h('button', { class: 'btn btn-primary', type: 'button', disabled: t.busy || !t.preview?.added, onclick: applyTemplateResponse }, 'Add response type'))) : '',
+
+    t.preview ? h('div', { class: 'callout callout-info', style: 'display:block' }, icon('alert'),
+      h('div', {},
+        h('strong', { text: 'Would add "' + t.label.trim() + '" to ' + t.preview.added + ' of ' + t.preview.questions + ' questions' }),
+        h('p', { class: 'muted small', text: t.preview.alreadyPresent + ' question(s) already have it and are left alone. Label types in this template: ' + (t.preview.labelTypes.join(', ') || 'none') + '.' }),
+        t.backedUp ? '' : h('p', { class: 'muted small', text: 'No backup downloaded yet.' }))) : '',
+
+    t.done ? h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'),
+      h('div', {}, h('strong', { text: 'Added to ' + t.done.added + ' question' + (t.done.added === 1 ? '' : 's') }),
+        h('p', { class: 'muted small', text: 'Check one question in ScalePad CS, then confirm an older assessment still shows its original answers.' }))) : '',
+
+    t.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: t.error })) : '');
+}
 
 // ----- Tenant migration (v1) -----
 
