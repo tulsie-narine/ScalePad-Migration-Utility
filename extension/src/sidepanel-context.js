@@ -3,22 +3,14 @@
   let lastUrl = window.location.href;
   let timer = null;
 
+  // The panel shows the page title and host, and nothing else, so nothing else is read.
+  // This deliberately does not touch the page body, its headings or the user's selection.
   function readPageContext(reason = 'page-ready') {
-    const selection = clean(window.getSelection?.()?.toString());
-    const headings = Array.from(document.querySelectorAll('h1, h2, h3'))
-      .map((heading) => clean(heading.textContent))
-      .filter(Boolean)
-      .slice(0, 6);
-    const bodyText = clean(document.body?.innerText).slice(0, 420);
     return {
       reason,
       url: window.location.href,
       title: clean(document.title) || window.location.hostname,
       host: window.location.hostname,
-      path: `${window.location.pathname}${window.location.search}${window.location.hash}`,
-      selection: selection.slice(0, 600),
-      headings,
-      preview: bodyText,
       capturedAt: new Date().toISOString(),
     };
   }

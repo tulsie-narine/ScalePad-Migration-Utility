@@ -219,21 +219,16 @@ async function emitSidePanelState(tabId) {
   return data;
 }
 
+// Only what the panel actually shows: the page title and host in the context bar. Earlier
+// versions also took the user's text selection, the first 420 characters of the page body and
+// its headings; nothing ever read them, so they are no longer captured.
 function pageContextFromDocument() {
   const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-  const headings = Array.from(document.querySelectorAll('h1, h2, h3'))
-    .map((heading) => clean(heading.textContent))
-    .filter(Boolean)
-    .slice(0, 6);
   return {
     reason: 'script-request',
     url: window.location.href,
     title: clean(document.title) || window.location.hostname,
     host: window.location.hostname,
-    path: window.location.pathname + window.location.search + window.location.hash,
-    selection: clean(window.getSelection?.()?.toString()).slice(0, 600),
-    headings,
-    preview: clean(document.body?.innerText).slice(0, 420),
     capturedAt: new Date().toISOString(),
   };
 }
