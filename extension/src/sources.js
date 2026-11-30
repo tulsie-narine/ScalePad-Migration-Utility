@@ -95,6 +95,14 @@ window.SCALEPAD_UTILITIES = [
     status: 'ready',
   },
   {
+    id: 'controlmap-tenant',
+    name: 'ControlMap tenant migration',
+    description: 'Copy a client’s compliance content from one ControlMap tenant into another.',
+    icon: 'swap',
+    accent: '#683568',
+    status: 'ready',
+  },
+  {
     id: 'controlmap-sync',
     name: 'ControlMap workstream sync',
     description: 'Review ControlMap risks and action items, then sync priorities into ScalePad CS.',

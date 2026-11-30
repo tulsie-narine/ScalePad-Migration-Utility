@@ -927,6 +927,296 @@ async function deleteAccountItems(items) {
   return results;
 }
 
+// ---------- ControlMap tenant → tenant migration ----------
+// Source key in session storage, destination key from Settings, exactly like the ScalePad CS
+// tenant migration. Three things make ControlMap different and shape everything below:
+//   1. Every writable object is client-scoped. There is no account-level create, so a client
+//      mapping is mandatory for the whole feature rather than for some object types.
+//   2. Lists are POST .../search and nest the page one level deeper than LM lists:
+//      { client, <x>_summary, controls: { data, next_cursor } }.
+//   3. Several things a record refers to cannot be created through the API at all — frameworks,
+//      users, control sets and families, risk categories, departments, teams, tags. Anything
+//      naming one that the destination lacks will fail, so we look before we write.
+
+const CMT_LEDGER_KEY = 'controlmapTenantLedger';
+const CMT_PAGE_SIZE = 200; // the documented maximum; over it the API returns 400
+
+const cmtNorm = (s) => String(s || '').trim().toLowerCase();
+const cmtBase = (clientId) => '/controlmap/v1/clients/' + encodeURIComponent(clientId);
+
+/** POST .../search pager. `pick` reaches the nested page box. */
+async function cmtSearch(side, path, { body = {}, pick } = {}) {
+  const out = [];
+  let cursor = null;
+  for (let page = 0; page < 200; page++) {
+    const res = await tenantFetch(side, path, { method: 'POST', body: { ...body, page_size: CMT_PAGE_SIZE, ...(cursor ? { cursor } : {}) } });
+    const box = pick ? pick(res) : res;
+    out.push(...(box?.data || []));
+    cursor = box?.next_cursor;
+    if (!cursor) break;
+  }
+  return out;
+}
+
+/** GET-style pager for the two catalog reads, which are flat. */
+async function cmtGetPages(side, path) {
+  const out = [];
+  let cursor = null;
+  for (let page = 0; page < 200; page++) {
+    const sep = path.includes('?') ? '&' : '?';
+    const res = await tenantFetch(side, path + sep + 'page_size=' + CMT_PAGE_SIZE + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+    out.push(...(res?.data || []));
+    cursor = res?.next_cursor;
+    if (!cursor) break;
+  }
+  return out;
+}
+
+/** This API has no GET /clients; the health aggregate is the only way to enumerate them. */
+async function cmtClients(side) {
+  const rows = await cmtGetPages(side, '/controlmap/v1/clients/health');
+  return rows
+    .map((r) => ({ id: r.client?.id, tenantId: r.client?.tenant_id || null, name: r.client?.name || 'Unnamed client' }))
+    .filter((c) => c.id);
+}
+
+async function cmtLedger() {
+  const { [CMT_LEDGER_KEY]: ledger } = await chrome.storage.local.get(CMT_LEDGER_KEY);
+  return ledger || {};
+}
+async function cmtRecord(pairKey, type, sourceKey, destId) {
+  const ledger = await cmtLedger();
+  ledger[pairKey] = ledger[pairKey] || {};
+  ledger[pairKey][type] = ledger[pairKey][type] || {};
+  ledger[pairKey][type][sourceKey] = { id: destId, at: new Date().toISOString() };
+  await chrome.storage.local.set({ [CMT_LEDGER_KEY]: ledger });
+}
+
+/**
+ * What the source client holds, and what the destination is missing before a run can succeed.
+ * Only the names the source data actually uses are reported, so the list is something to act on
+ * rather than a diff of two catalogues.
+ */
+async function cmtPreflight({ sourceClientId, destClientId }) {
+  const srcBase = cmtBase(sourceClientId);
+  const dstBase = cmtBase(destClientId);
+  const [controls, policies, procedures, governance, questions] = await Promise.all([
+    cmtSearch('source', srcBase + '/controls/search', { pick: (r) => r?.controls }).catch(() => []),
+    cmtSearch('source', srcBase + '/policies/search', { pick: (r) => r?.policies }).catch(() => []),
+    cmtSearch('source', srcBase + '/procedures/search', { pick: (r) => r?.procedures }).catch(() => []),
+    cmtSearch('source', srcBase + '/governance/search', { pick: (r) => r?.governance || r?.procedures }).catch(() => []),
+    cmtSearch('source', srcBase + '/assessments/common/questions', { pick: (r) => r?.questions }).catch(() => []),
+  ]);
+  const [destSets, destFamilies, srcFrameworks, destFrameworks] = await Promise.all([
+    cmtGetPages('dest', dstBase + '/control-sets').catch(() => []),
+    cmtGetPages('dest', dstBase + '/control-families').catch(() => []),
+    tenantFetch('source', srcBase + '/frameworks/objectives/summary').then((r) => r?.framework_stats || []).catch(() => []),
+    tenantFetch('dest', dstBase + '/frameworks/objectives/summary').then((r) => r?.framework_stats || []).catch(() => []),
+  ]);
+
+  const have = (rows) => new Set(rows.map((r) => cmtNorm(r.name)));
+  const haveSets = have(destSets);
+  const haveFamilies = have(destFamilies);
+  const haveFrameworks = have(destFrameworks);
+
+  const wantSets = new Set(controls.map((c) => c.control_set?.name).filter(Boolean));
+  const wantFamilies = new Set(controls.map((c) => c.control_family?.name).filter(Boolean));
+  const missingSets = [...wantSets].filter((n) => !haveSets.has(cmtNorm(n)));
+  const missingFamilies = [...wantFamilies].filter((n) => !haveFamilies.has(cmtNorm(n)));
+  const missingFrameworks = srcFrameworks.map((f) => f.name).filter((n) => n && !haveFrameworks.has(cmtNorm(n)));
+
+  // A control whose set or family is absent cannot be created at all: the create resolves both by name.
+  const blockedControls = controls.filter((c) =>
+    (c.control_set?.name && !haveSets.has(cmtNorm(c.control_set.name))) ||
+    (c.control_family?.name && !haveFamilies.has(cmtNorm(c.control_family.name)))).length;
+  const answered = questions.filter((q) => q.answer || q.selected_answer).length;
+
+  return {
+    counts: {
+      controls: controls.length, policies: policies.length, procedures: procedures.length,
+      governance: governance.length, assessmentAnswers: answered,
+    },
+    blocked: { controls: blockedControls },
+    missing: { controlSets: missingSets, controlFamilies: missingFamilies, frameworks: missingFrameworks },
+    notes: [
+      missingFrameworks.length ? 'The destination does not have ' + missingFrameworks.join(', ') + '. Frameworks cannot be enabled through the API, so objective state for them cannot be copied.' : null,
+      missingSets.length || missingFamilies.length ? blockedControls + ' control(s) name a control set or family the destination does not have. Control sets and families cannot be created through the API, so those controls would be skipped.' : null,
+      'Owners, approvers, contributors and teams are matched by the name or email they carry in the source. The API cannot create users, so any that do not already exist in the destination are left unset.',
+    ].filter(Boolean),
+  };
+}
+
+const CMT_DOC_TYPES = {
+  policies: { label: 'Policy', path: 'policies', pick: (r) => r?.policies, detail: (d) => d?.policy || d },
+  procedures: { label: 'Procedure', path: 'procedures', pick: (r) => r?.procedures, detail: (d) => d?.procedure || d },
+  governance: { label: 'Governance', path: 'governance', pick: (r) => r?.governance || r?.procedures, detail: (d) => d?.governance || d?.procedure || d },
+};
+
+/** Fields a document create accepts. Policies carry sections; the other two carry one description. */
+function cmtDocCreateBody(type, detail) {
+  if (type === 'policies') {
+    const sections = (detail.sections || []).map((s) => ({ title: s.title || 'Section', description: s.description || '' }));
+    return { title: detail.title || 'Untitled', ...(sections.length ? { sections } : {}) };
+  }
+  return { title: detail.title || 'Untitled', ...(detail.description ? { description: detail.description } : {}) };
+}
+
+/** Fields that only a follow-up PATCH can set. Omitted keys are left as the create made them. */
+function cmtDocPatchBody(detail) {
+  const owner = detail.owner?.email || detail.owner?.name || null;
+  const approver = detail.approver?.email || detail.approver?.name || null;
+  const body = {};
+  if (detail.code) body.code = detail.code;
+  if (detail.status) body.status = detail.status;
+  if (detail.data_classification) body.data_classification = detail.data_classification;
+  if (detail.review_date) body.review_date = detail.review_date;
+  if (owner) body.owner = owner;
+  if (approver) body.approver = approver;
+  if (detail.team?.name || typeof detail.team === 'string') body.team = detail.team?.name || detail.team;
+  const tags = (detail.tags || []).map((t) => t?.name || t).filter(Boolean);
+  if (tags.length) body.tags = tags;
+  return body;
+}
+
+/** Fields a control create accepts; the rest need the PATCH below. */
+function cmtControlCreateBody(detail) {
+  return {
+    name: detail.name || 'Untitled control',
+    ...(detail.description ? { description: detail.description } : {}),
+    ...(detail.type ? { type: detail.type } : {}),
+    ...(detail.control_set?.name ? { control_set_name: detail.control_set.name } : {}),
+    ...(detail.control_family?.name ? { control_family_name: detail.control_family.name } : {}),
+  };
+}
+
+function cmtControlPatchBody(detail) {
+  const body = {};
+  if (detail.code) body.code = detail.code;
+  if (detail.status) body.status = detail.status;
+  if (detail.implementation_notes) body.implementation_notes = detail.implementation_notes;
+  // The list row gives the owner as { id, name } with no email; PATCH takes an email or the
+  // exact display name, so the name is the only thing we can carry across.
+  if (detail.owner?.name) body.owner = detail.owner.name;
+  if (detail.frequency) body.frequency = detail.frequency;
+  const tags = (detail.tags || []).map((t) => t?.name || t).filter(Boolean);
+  if (tags.length) body.tags = tags;
+  return body;
+}
+
+/** Find a destination record that an earlier run (or a human) already created, by its code. */
+async function cmtFindByCode(side, base, path, pick, code) {
+  if (!code) return null;
+  const rows = await cmtSearch(side, base + '/' + path + '/search', { body: { filter: { code: 'eq:' + code } }, pick }).catch(() => []);
+  return rows.find((r) => cmtNorm(r.code) === cmtNorm(code)) || rows[0] || null;
+}
+
+/**
+ * Copy one client's compliance content from the source tenant to the destination.
+ * Nothing is written when dryRun is set; the counts come back the same either way, which is
+ * what makes the preview worth trusting.
+ */
+async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, onPhase } = {}) {
+  const want = new Set(objects);
+  const pairKey = source.id + '->' + dest.id;
+  const srcBase = cmtBase(source.id);
+  const dstBase = cmtBase(dest.id);
+  const out = { counts: {}, errors: [], notes: [] };
+  const bump = (type, key) => {
+    out.counts[type] = out.counts[type] || { created: 0, updated: 0, skipped: 0, failed: 0 };
+    out.counts[type][key]++;
+  };
+  const phase = (text) => { if (onPhase) onPhase(text); };
+  const fail = (type, label, error) => { bump(type, 'failed'); out.errors.push(label + ': ' + (error?.message || error)); };
+
+  // Control sets and families cannot be created, so a control naming one the destination lacks
+  // is skipped rather than attempted — the create would fail on name resolution.
+  let haveSets = null;
+  let haveFamilies = null;
+  if (want.has('controls')) {
+    haveSets = new Set((await cmtGetPages('dest', dstBase + '/control-sets').catch(() => [])).map((r) => cmtNorm(r.name)));
+    haveFamilies = new Set((await cmtGetPages('dest', dstBase + '/control-families').catch(() => [])).map((r) => cmtNorm(r.name)));
+  }
+
+  if (want.has('controls')) {
+    phase('reading controls…');
+    const rows = await cmtSearch('source', srcBase + '/controls/search', { pick: (r) => r?.controls });
+    for (const row of rows) {
+      const label = 'Control ' + (row.code || row.name);
+      const setName = row.control_set?.name;
+      const familyName = row.control_family?.name;
+      if ((setName && !haveSets.has(cmtNorm(setName))) || (familyName && !haveFamilies.has(cmtNorm(familyName)))) {
+        bump('controls', 'skipped');
+        out.notes.push(label + ' needs control set "' + (setName || '—') + '" / family "' + (familyName || '—') + '", which the destination does not have.');
+        continue;
+      }
+      try {
+        const existing = await cmtFindByCode('dest', dstBase, 'controls', (r) => r?.controls, row.code);
+        if (dryRun) { bump('controls', existing ? 'updated' : 'created'); continue; }
+        let id = existing?.id;
+        if (!id) {
+          const created = await tenantFetch('dest', dstBase + '/controls', { method: 'POST', body: cmtControlCreateBody(row) });
+          id = created?.id || created?.control?.id || created?.data?.id;
+          if (!id) throw new Error('the create returned no id');
+        }
+        const patch = cmtControlPatchBody(row);
+        if (Object.keys(patch).length) await tenantFetch('dest', dstBase + '/controls/' + id, { method: 'PATCH', body: patch });
+        await cmtRecord(pairKey, 'controls', row.code || row.name, id);
+        bump('controls', existing ? 'updated' : 'created');
+      } catch (error) { fail('controls', label, error); }
+    }
+  }
+
+  for (const type of ['policies', 'procedures', 'governance']) {
+    if (!want.has(type)) continue;
+    const cfg = CMT_DOC_TYPES[type];
+    phase('reading ' + type + '…');
+    const rows = await cmtSearch('source', srcBase + '/' + cfg.path + '/search', { pick: cfg.pick }).catch((e) => { out.errors.push(cfg.label + ' list: ' + e.message); return []; });
+    for (const row of rows) {
+      const label = cfg.label + ' ' + (row.code || row.title);
+      try {
+        // Section bodies and the procedure/governance description only come from the detail read.
+        const detailRes = await tenantFetch('source', srcBase + '/' + cfg.path + '/' + (row.id || row.code));
+        const detail = { ...row, ...(cfg.detail(detailRes) || {}) };
+        const existing = await cmtFindByCode('dest', dstBase, cfg.path, cfg.pick, row.code);
+        if (dryRun) { bump(type, existing ? 'updated' : 'created'); continue; }
+        let id = existing?.id;
+        if (!id) {
+          const created = await tenantFetch('dest', dstBase + '/' + cfg.path, { method: 'POST', body: cmtDocCreateBody(type, detail) });
+          id = created?.id || created?.[type.replace(/s$/, '')]?.id || created?.data?.id;
+          if (!id) throw new Error('the create returned no id');
+        } else if (type === 'policies') {
+          for (const section of detail.sections || []) {
+            await tenantFetch('dest', dstBase + '/policies/' + id + '/sections', { method: 'PUT', body: { title: section.title || 'Section', description: section.description || '' } })
+              .catch((e) => out.errors.push(label + ' section "' + (section.title || '') + '": ' + e.message));
+          }
+        }
+        const patch = cmtDocPatchBody(detail);
+        if (Object.keys(patch).length) await tenantFetch('dest', dstBase + '/' + cfg.path + '/' + id, { method: 'PATCH', body: patch });
+        await cmtRecord(pairKey, type, row.code || row.title, id);
+        bump(type, existing ? 'updated' : 'created');
+      } catch (error) { fail(type, label, error); }
+    }
+    if (rows.length) out.notes.push(cfg.label + ' version history, publish state and approval history stay behind: the API accepts neither on create nor on update.');
+  }
+
+  if (want.has('assessmentAnswers')) {
+    phase('reading assessment answers…');
+    const rows = await cmtSearch('source', srcBase + '/assessments/common/questions', { pick: (r) => r?.questions }).catch((e) => { out.errors.push('Assessment questions: ' + e.message); return []; });
+    for (const row of rows) {
+      const answer = row.answer || row.selected_answer || null;
+      const code = row.code || row.question_code;
+      if (!answer || !code) { bump('assessmentAnswers', 'skipped'); continue; }
+      if (dryRun) { bump('assessmentAnswers', 'updated'); continue; }
+      try {
+        await tenantFetch('dest', dstBase + '/assessments/common/questions/' + encodeURIComponent(code) + '/answer', { method: 'PUT', body: { answer } });
+        bump('assessmentAnswers', 'updated');
+      } catch (error) { fail('assessmentAnswers', 'Answer ' + code, error); }
+    }
+  }
+
+  return out;
+}
+
 // ---------- ControlMap → ScalePad CS workstream sync ----------
 // Same account and key: ControlMap lives at /controlmap/v1. Items become LM initiatives named
 // "{code} · title"; the code prefix + a stored fingerprint keep re-syncs idempotent.
@@ -1124,10 +1414,15 @@ async function tenantPages(side, path) {
   return out;
 }
 
-async function tenantSetSourceKey(apiKey) {
+async function tenantSetSourceKey(apiKey, probe = 'lifecycle-manager') {
   const key = String(apiKey || '').trim();
   if (!key) { await chrome.storage.session.remove(TENANT_SOURCE_KEY); return { cleared: true }; }
-  await lmxFetchOnce('/lifecycle-manager/v1/users?page_size=1', { method: 'GET', key }); // validates the key
+  // Validate against the product the key will actually be used for: a ControlMap-scoped key has
+  // no reason to answer on the Lifecycle Manager path, and turning it away here would be wrong.
+  const path = probe === 'controlmap'
+    ? '/controlmap/v1/clients/health?page_size=1'
+    : '/lifecycle-manager/v1/users?page_size=1';
+  await lmxFetchOnce(path, { method: 'GET', key });
   await chrome.storage.session.set({ [TENANT_SOURCE_KEY]: key });
   const dest = (await getConfig()).apiKey;
   return { sameTenant: key === dest };
@@ -1819,7 +2114,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           }
         }
         case 'TENANT_SET_SOURCE_KEY':
-          return sendResponse({ ok: true, data: await tenantSetSourceKey(message.apiKey) });
+          return sendResponse({ ok: true, data: await tenantSetSourceKey(message.apiKey, message.probe) });
         case 'TENANT_STATUS': {
           const { [TENANT_SOURCE_KEY]: key } = await chrome.storage.session.get(TENANT_SOURCE_KEY);
           return sendResponse({ ok: true, data: { hasSourceKey: !!key, sameTenant: !!key && key === (await getConfig()).apiKey } });
@@ -1836,6 +2131,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await listAccountItems(message.types || Object.keys(TEMPLATE_TYPES)) });
         case 'CLEANUP_DELETE_ACCOUNT_ITEMS':
           return sendResponse({ ok: true, data: await deleteAccountItems(message.items || []) });
+        case 'CMT_CLIENTS':
+          return sendResponse({ ok: true, data: { source: await cmtClients('source'), dest: await cmtClients('dest') } });
+        case 'CMT_PREFLIGHT':
+          return sendResponse({ ok: true, data: await cmtPreflight(message.payload) });
+        case 'CMT_MIGRATE_CLIENT':
+          return sendResponse({ ok: true, data: await cmtMigrateClient(message.payload) });
         case 'CM_PORTFOLIO':
           return sendResponse({ ok: true, data: await cmPortfolio() });
         case 'CM_CLIENT_ITEMS':

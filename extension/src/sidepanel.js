@@ -541,7 +541,186 @@ const UTILITY_RENDERERS = {
   'controlmap-sync': renderControlMapSync,
   'tenant-migration': renderTenantMigration,
   'template-responses': renderTemplateResponses,
+  'controlmap-tenant': renderControlMapTenant,
 };
+
+// ----- ControlMap tenant migration -----
+// Same two-key shape as the ScalePad CS tenant migration. What differs is that every ControlMap
+// object is client-scoped, so the client pairing is the first step rather than an option, and
+// that several things a record names — frameworks, users, control sets — cannot be created
+// through the API, so the preflight exists to say so before anything is written.
+
+const CMT_OBJECTS = {
+  controls: 'Controls',
+  policies: 'Policies',
+  procedures: 'Procedures',
+  governance: 'Governance',
+  assessmentAnswers: 'Assessment answers',
+};
+
+function cmtState() {
+  if (!state.cmTenant) {
+    state.cmTenant = {
+      keyed: false, clients: null, loading: false, error: null,
+      sourceId: '', destId: '', objects: new Set(Object.keys(CMT_OBJECTS)),
+      preflight: null, busy: false, phase: '', result: null, dryRun: null,
+    };
+  }
+  return state.cmTenant;
+}
+
+const rerenderCmt = () => {
+  if (state.view === 'utility' && state.utilityId === 'controlmap-tenant') renderUtility();
+};
+
+async function cmtSaveKey() {
+  const input = $('cmtKeyInput');
+  const apiKey = input?.value.trim();
+  const t = cmtState();
+  t.busy = true;
+  t.error = null;
+  rerenderCmt();
+  const res = await send({ type: 'TENANT_SET_SOURCE_KEY', apiKey, probe: 'controlmap' });
+  t.busy = false;
+  if (!res.ok) { t.error = res.error || 'That key was not accepted for ControlMap.'; return rerenderCmt(); }
+  t.keyed = true;
+  if (res.data?.sameTenant) t.error = 'That is the same key as the destination — source and destination would be the same tenant.';
+  t.clients = null;
+  rerenderCmt();
+  cmtLoadClients();
+}
+
+async function cmtLoadClients() {
+  const t = cmtState();
+  if (t.loading) return;
+  t.loading = true;
+  t.error = null;
+  rerenderCmt();
+  const res = await send({ type: 'CMT_CLIENTS' });
+  t.loading = false;
+  if (!res.ok) { t.error = res.error; return rerenderCmt(); }
+  t.clients = res.data;
+  // Offer the obvious pairing, which the user can override.
+  if (!t.sourceId && t.clients.source?.length) t.sourceId = t.clients.source[0].id;
+  cmtAutoMatch();
+  rerenderCmt();
+}
+
+function cmtAutoMatch() {
+  const t = cmtState();
+  const src = (t.clients?.source || []).find((c) => c.id === t.sourceId);
+  if (!src || t.destId) return;
+  const hit = (t.clients?.dest || []).find((c) => window.Propel.normName(c.name) === window.Propel.normName(src.name));
+  if (hit) t.destId = hit.id;
+}
+
+async function cmtRunPreflight() {
+  const t = cmtState();
+  if (!t.sourceId || !t.destId) { t.error = 'Choose a source client and a destination client first.'; return rerenderCmt(); }
+  t.busy = true;
+  t.error = null;
+  t.preflight = null;
+  t.result = null;
+  rerenderCmt();
+  const res = await send({ type: 'CMT_PREFLIGHT', payload: { sourceClientId: t.sourceId, destClientId: t.destId } });
+  t.busy = false;
+  if (!res.ok) t.error = res.error; else t.preflight = res.data;
+  rerenderCmt();
+}
+
+async function cmtRun(dryRun) {
+  const t = cmtState();
+  const src = (t.clients?.source || []).find((c) => c.id === t.sourceId);
+  const dst = (t.clients?.dest || []).find((c) => c.id === t.destId);
+  if (!src || !dst || !t.objects.size) return;
+  if (!dryRun && !confirm('Copy ' + [...t.objects].map((k) => CMT_OBJECTS[k]).join(', ') + '\n\nfrom "' + src.name + '" into "' + dst.name + '"?\n\nThis creates records in the destination ControlMap tenant.')) return;
+  t.busy = true;
+  t.error = null;
+  t.phase = 'starting…';
+  if (dryRun) t.dryRun = null; else t.result = null;
+  rerenderCmt();
+  const res = await send({ type: 'CMT_MIGRATE_CLIENT', payload: {
+    source: { id: src.id, name: src.name }, dest: { id: dst.id, name: dst.name },
+    objects: [...t.objects], dryRun: !!dryRun,
+  } });
+  t.busy = false;
+  t.phase = '';
+  if (!res.ok) { t.error = res.error; return rerenderCmt(); }
+  if (dryRun) t.dryRun = res.data; else { t.result = res.data; await recordEvent('ControlMap tenant migration', src.name + ' → ' + dst.name); }
+  rerenderCmt();
+}
+
+function cmtCountsBlock(title, data) {
+  const rows = Object.entries(data.counts || {});
+  return h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'),
+    h('div', {},
+      h('strong', { text: title }),
+      rows.length
+        ? h('div', { class: 'client-list', style: 'margin-top:6px' }, ...rows.map(([k, c]) => h('div', { class: 'review-item' },
+          h('span', { class: 'review-main' }, h('strong', { text: CMT_OBJECTS[k] || k }),
+            h('small', { text: c.created + ' created · ' + c.updated + ' updated · ' + c.skipped + ' skipped · ' + c.failed + ' failed' })))))
+        : h('p', { class: 'muted small', text: 'Nothing matched the selected types.' }),
+      ...(data.notes || []).map((n) => h('p', { class: 'muted small', text: n })),
+      ...(data.errors || []).slice(0, 10).map((e) => h('p', { class: 'muted small', text: e })),
+      (data.errors || []).length > 10 ? h('p', { class: 'muted small', text: '…and ' + (data.errors.length - 10) + ' more.' }) : ''));
+}
+
+function renderControlMapTenant() {
+  const t = cmtState();
+  const clientSelect = (which, value) => {
+    const select = h('select', { class: 'input', 'aria-label': which === 'source' ? 'Source client' : 'Destination client' });
+    select.appendChild(h('option', { value: '', text: 'Select a client…' }));
+    for (const c of t.clients?.[which] || []) select.appendChild(h('option', { value: c.id, text: c.name }));
+    select.value = value || '';
+    select.addEventListener('change', () => {
+      if (which === 'source') { t.sourceId = select.value; t.destId = ''; cmtAutoMatch(); } else t.destId = select.value;
+      t.preflight = null; t.dryRun = null; t.result = null;
+      rerenderCmt();
+    });
+    return select;
+  };
+
+  const keyInput = h('input', { id: 'cmtKeyInput', class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Source tenant ControlMap API key' });
+
+  return h('div', {},
+    h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Source tenant' }),
+      h('p', { class: 'muted', text: 'Paste the API key for the tenant you are copying from. It is kept for this browser session only. The destination is the tenant whose key is saved in Settings.' }),
+      h('div', { class: 'field', style: 'margin-top:10px' }, keyInput),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn btn-primary', type: 'button', disabled: t.busy, onclick: cmtSaveKey }, t.busy ? 'Checking…' : 'Save & Test'),
+        t.keyed ? h('button', { class: 'btn btn-secondary', type: 'button', disabled: t.busy, onclick: () => { t.clients = null; cmtLoadClients(); } }, 'Reload clients') : '')),
+
+    t.clients ? h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Client pair' }),
+      h('p', { class: 'muted', text: 'Every ControlMap record belongs to a client, so a run copies one client into one client.' }),
+      h('div', { class: 'field', style: 'margin-top:10px' }, h('label', { class: 'field-label', text: 'From (source tenant)' }), clientSelect('source', t.sourceId)),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Into (destination tenant)' }), clientSelect('dest', t.destId)),
+      h('div', { style: 'margin-top:10px' }, ...Object.entries(CMT_OBJECTS).map(([key, label]) => {
+        const box = h('input', { type: 'checkbox', disabled: t.busy });
+        box.checked = t.objects.has(key);
+        box.addEventListener('change', () => { box.checked ? t.objects.add(key) : t.objects.delete(key); rerenderCmt(); });
+        return h('label', { class: 'toggle-chip' }, box, label);
+      })),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn btn-secondary', type: 'button', disabled: t.busy || !t.sourceId || !t.destId, onclick: cmtRunPreflight }, t.busy ? 'Working…' : 'Check readiness'),
+        h('button', { class: 'btn btn-secondary', type: 'button', disabled: t.busy || !t.preflight, onclick: () => cmtRun(true) }, 'Dry run'),
+        h('button', { class: 'btn btn-primary', type: 'button', disabled: t.busy || !t.dryRun, onclick: () => cmtRun(false) }, 'Migrate'))) : '',
+
+    t.preflight ? h('div', { class: 'callout callout-info', style: 'display:block' }, icon('alert'),
+      h('div', {},
+        h('strong', { text: 'In the source client' }),
+        h('p', { class: 'muted small', text: Object.entries(t.preflight.counts).map(([k, n]) => n + ' ' + (CMT_OBJECTS[k] || k).toLowerCase()).join(' · ') }),
+        t.preflight.missing.frameworks.length ? h('p', { class: 'muted small', text: 'Frameworks missing in the destination: ' + t.preflight.missing.frameworks.join(', ') }) : '',
+        t.preflight.missing.controlSets.length ? h('p', { class: 'muted small', text: 'Control sets missing in the destination: ' + t.preflight.missing.controlSets.join(', ') }) : '',
+        t.preflight.missing.controlFamilies.length ? h('p', { class: 'muted small', text: 'Control families missing in the destination: ' + t.preflight.missing.controlFamilies.join(', ') }) : '',
+        ...(t.preflight.notes || []).map((n) => h('p', { class: 'muted small', text: n })))) : '',
+
+    t.dryRun ? cmtCountsBlock('Dry run — nothing was written', t.dryRun) : '',
+    t.result ? cmtCountsBlock('Migration complete', t.result) : '',
+    t.busy && t.phase ? h('p', { class: 'muted small', text: t.phase }) : '',
+    t.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: t.error })) : '');
+}
 
 // ----- Template response types -----
 // Adds one response (criterion) to every question of an assessment template that lacks it.

@@ -48,7 +48,7 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
 | **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
 
-It also includes four **ScalePad utilities**: Tenant migration, Client clean up, Template response types and ControlMap workstream sync.
+It also includes five **ScalePad utilities**: Tenant migration, Client clean up, Template response types, ControlMap tenant migration and ControlMap workstream sync.
 
 **Why it's different**
 
@@ -276,6 +276,25 @@ The template is read from ScalePad CS and written back with its own content: eve
 > The label is ScalePad's own value (such as `NeedsAttention`), not the wording shown to clients. If you're not sure of it, create a throwaway template in ScalePad with the response you want and read the label from it — a label ScalePad doesn't recognise is rejected, and nothing is written.
 
 Run it again any time: questions that already have the response are left alone.
+
+### ControlMap tenant migration
+
+Copies a client's compliance content from one ControlMap tenant into another. Paste the source tenant's API key, pair a source client with a destination client, pick what to copy, and run.
+
+**Copied today:** controls, policies, procedures, governance and assessment answers.
+
+1. Paste the **source tenant API key**. It is kept for this browser session only; the destination is the tenant whose key is in Settings.
+2. Pair the **source client** with the **destination client**. Every ControlMap record belongs to a client, so a run copies one client into one.
+3. **Check readiness.** This reads both tenants and reports what the destination is missing. It writes nothing.
+4. **Dry run**, then **Migrate**.
+
+> **Read the readiness check before you run.** Several things a ControlMap record refers to cannot be created through the API: frameworks, users, control sets and families, risk categories, departments, teams and tags. A control naming a control set the destination doesn't have is skipped, and owners that don't exist there are left unset. Create those in the destination first.
+
+**What stays behind:** policy and procedure version history, publish state and approval history — everything arrives as a fresh unpublished version in review. Policy `source` and `frequency` cannot be set, so document- and link-based policies become HTML ones.
+
+Re-running is safe for these types: each record carries its source code, and the tool looks the code up in the destination and updates that record instead of creating a second one.
+
+**Not in this release:** risks, action items, evidence and vendors. They can be migrated, but with field losses (risk treatment and target scores, action-item effort) and, for action items and evidence, no settable code — so re-runs would have to match on name.
 
 ### ControlMap workstream sync
 
