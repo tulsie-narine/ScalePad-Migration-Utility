@@ -272,10 +272,10 @@ The template is read from ScalePad CS and written back with its own content: eve
 
 1. Pick the template. The panel shows its size and the responses already in use.
 2. **Download a backup** of the template as JSON.
-3. Enter the **response label** ScalePad expects, plus a description and optional default comments.
+3. Pick the **response to add** from the list, and write a description plus optional default comments.
 4. **Preview** to see how many questions would change, then **Add response type**.
 
-> The label is ScalePad's own value (such as `NeedsAttention`), not the wording shown to clients. If you're not sure of it, create a throwaway template in ScalePad with the response you want and read the label from it — a label ScalePad doesn't recognise is rejected, and nothing is written.
+> **Responses are a fixed set, not free text.** ScalePad defines the available responses per label type, and a template can only use responses from its own type. The **Multi Response** set is Satisfactory, Needs Attention, At Risk, Acceptable Risk, Unknown and Not Applicable; **Yes/No/Partial** and **Yes/No** templates have their own. The picker shows the set your template uses and greys out the ones it already has, so a template using four of the six Multi Response labels can add the remaining two and no others. You can word the response however you like in the description — the label itself is ScalePad's.
 
 Run it again any time: questions that already have the response are left alone.
 

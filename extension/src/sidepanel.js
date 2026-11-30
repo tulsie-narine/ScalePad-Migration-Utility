@@ -759,7 +759,7 @@ function templateResponseState() {
   if (!state.tplResponses) {
     state.tplResponses = {
       list: null, loading: false, templateId: '', template: null,
-      label: '', description: '', publicComment: '', internalComment: '',
+      label: '', choices: null, description: '', publicComment: '', internalComment: '',
       preview: null, busy: false, error: null, done: null, backedUp: false,
     };
   }
@@ -796,7 +796,7 @@ async function loadTemplateResponseTemplate(id) {
   const res = await send({ type: 'TEMPLATE_GET', payload: { templateId: id } });
   t.busy = false;
   if (!res.ok) t.error = res.error;
-  else t.template = res.data;
+  else { t.template = res.data.template; t.choices = res.data.choices; t.label = ''; }
   rerenderTemplateResponses();
 }
 
@@ -851,6 +851,32 @@ async function applyTemplateResponse() {
   await loadTemplateResponseTemplate(t.templateId);
 }
 
+/**
+ * ScalePad's response labels are a closed vocabulary per label type, so this is a choice, not
+ * free text. Labels the template already uses are shown but disabled: adding one again would
+ * be a no-op, and seeing them explains why the list is short.
+ */
+function labelPicker(t) {
+  const options = t.choices?.options || [];
+  const select = h('select', { class: 'input', 'aria-label': 'Response to add' });
+  select.appendChild(h('option', { value: '', text: options.length ? 'Select a response…' : 'No responses available' }));
+  for (const option of options) {
+    select.appendChild(h('option', {
+      value: option.labelEnum, disabled: option.alreadyUsed,
+      text: option.display + (option.alreadyUsed ? ' — already in this template' : ''),
+    }));
+  }
+  select.value = t.label;
+  select.addEventListener('change', () => { t.label = select.value; t.preview = null; rerenderTemplateResponses(); });
+  const free = options.filter((o) => !o.alreadyUsed).length;
+  return h('div', { class: 'field' },
+    h('label', { class: 'field-label', text: 'Response to add' }), select,
+    h('span', { class: 'field-help', text: options.length
+      ? 'ScalePad defines these for the ' + (t.choices.labelTypes.join(', ') || 'default') + ' label set. '
+        + (free ? free + ' of ' + options.length + ' are not yet in this template.' : 'This template already uses all of them.')
+      : 'Could not read the available responses from ScalePad.' }));
+}
+
 function renderTemplateResponses() {
   const t = templateResponseState();
   if (!t.list && !t.loading) {
@@ -893,7 +919,7 @@ function renderTemplateResponses() {
 
     t.template ? h('section', { class: 'card' },
       h('h2', { class: 'card-title', text: 'New response type' }),
-      field('Response label', 'label', 'NeedsAttention', 'The label ScalePad expects, not the wording shown to clients. Create a throwaway template in ScalePad with this response and read its label if you are unsure — a label ScalePad does not recognise is rejected and nothing is written.'),
+      labelPicker(t),
       field('Description', 'description', 'Needs attention', 'Shown with the response on every question.'),
       field('Default public comment', 'publicComment', 'Optional', 'Inserted into the client-facing comment when this response is chosen.'),
       field('Default internal comment', 'internalComment', 'Optional', 'Internal equivalent, never shown to the client.'),

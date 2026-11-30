@@ -128,6 +128,8 @@ const lmx = {
   listInitiativeTags: () => lmxFetch('/app/v1/tags?filter%5Bdomain%5D=eq%3AInitiative'),
   createTag: (body) => lmxFetch('/app/v1/tags', { method: 'POST', body }),
   updateTemplate: (id, body) => lmxFetch(`/cs/v1/assessment-templates/${id}`, { method: 'PUT', body }),
+  // The criterion labels are a closed vocabulary per label type, not free text.
+  listCriterionLabels: () => lmxFetch('/cs/v1/assessments/criteria/labels'),
   listAssessments: (pageSize = 50) => lmxFetch(`/lifecycle-manager/v1/assessments?page_size=${pageSize}`),
   createAssessment: (body) => lmxFetch('/lifecycle-manager/v1/assessments', { method: 'POST', body }),
   getAssessment: (id) => lmxFetch(`/lifecycle-manager/v1/assessments/${id}`),
@@ -521,14 +523,50 @@ function planTemplateResponse(template, options) {
 }
 
 /** Preview (apply false) or carry out (apply true) adding a response type to a template. */
+/** The labels a question's label type allows, and which of them the template already uses. */
+function templateLabelOptions(template, labelTypes) {
+  const used = new Set();
+  const inUse = new Set();
+  for (const category of template.categories || []) {
+    for (const question of category.questions || []) {
+      if (question.criterion_label_type_enum) inUse.add(question.criterion_label_type_enum);
+      for (const criterion of question.criteria || []) used.add(criterion.label_enum);
+    }
+  }
+  const options = [];
+  for (const type of labelTypes || []) {
+    if (inUse.size && !inUse.has(type.type_key)) continue;
+    for (const label of type.assessment_criterion_labels || []) {
+      options.push({
+        labelEnum: label.label_key,
+        display: label.label || label.label_key,
+        labelType: type.type_key,
+        order: label.order ?? 0,
+        alreadyUsed: used.has(label.label_key),
+      });
+    }
+  }
+  options.sort((a, b) => a.order - b.order);
+  return { options, labelTypes: [...inUse] };
+}
+
 async function addTemplateResponse({ templateId, apply = false, ...options }) {
   const template = (await lmx.getTemplate(templateId))?.assessment_template;
   if (!template) throw new Error('That assessment template could not be read.');
+  const labelTypes = (await lmx.listCriterionLabels().catch(() => null))?.data || [];
+  const choices = templateLabelOptions(template, labelTypes);
   const { payload, stats } = planTemplateResponse(template, options);
-  if (!apply) return { stats, template };
-  if (!stats.added) return { stats, applied: false };
+  if (!apply) return { stats, template, choices };
+  if (!stats.added) return { stats, applied: false, choices };
+  // ScalePad answers an unrecognised label with a 500, so check before writing rather than
+  // handing the user a server error with nothing to act on.
+  const allowed = choices.options.map((o) => o.labelEnum);
+  if (allowed.length && !allowed.includes(options.labelEnum)) {
+    throw new Error('ScalePad does not have a response called "' + options.labelEnum + '". '
+      + 'This template uses the ' + (choices.labelTypes.join(', ') || 'default') + ' label set, which allows: ' + allowed.join(', ') + '.');
+  }
   await lmx.updateTemplate(templateId, payload);
-  return { stats, applied: true };
+  return { stats, applied: true, choices };
 }
 
 // ---------- Cross-profile adoption ----------
@@ -2148,8 +2186,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await migratePropelProject(message.payload) });
         case 'LINK_PROPEL_FINDINGS':
           return sendResponse({ ok: true, data: await linkPropelFindings(message.payload) });
-        case 'TEMPLATE_GET':
-          return sendResponse({ ok: true, data: (await lmx.getTemplate(message.payload.templateId))?.assessment_template || null });
+        case 'TEMPLATE_GET': {
+          const template = (await lmx.getTemplate(message.payload.templateId))?.assessment_template || null;
+          const labelTypes = template ? ((await lmx.listCriterionLabels().catch(() => null))?.data || []) : [];
+          return sendResponse({ ok: true, data: { template, choices: template ? templateLabelOptions(template, labelTypes) : null } });
+        }
         case 'TEMPLATE_ADD_RESPONSE':
           return sendResponse({ ok: true, data: await addTemplateResponse(message.payload) });
         case 'PREFLIGHT_CLIENT':
