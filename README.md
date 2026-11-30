@@ -229,7 +229,9 @@ Their pages show how the migration will work. The full migration isn't built yet
 
 <img src="docs/images/utilities.png" alt="ScalePad utilities" width="300" align="right">
 
-Open them from **ScalePad utilities** on the home screen, or the wrench in the side rail.
+Open them from **ScalePad utilities** on the home screen, or the wrench in the side rail. They are grouped by the ScalePad product they act on, each with that product's accent colour — ScalePad CS in Atmosphere green, ControlMap in Galaxy purple.
+
+> **Adding one:** give it a `product` in `extension/src/sources.js` matching an id in `SCALEPAD_PRODUCTS`, and it appears under that heading with the right accent. Products with no utilities draw no heading, and anything untagged falls under **Other**.
 
 ### Tenant migration
 

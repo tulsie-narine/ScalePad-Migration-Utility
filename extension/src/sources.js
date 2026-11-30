@@ -69,45 +69,56 @@ window.MIGRATION_SOURCES = [
   },
 ];
 
+// Which ScalePad product a utility belongs to. Accents are the canonical product accents:
+// Lifecycle Manager = Atmosphere, ControlMap = Galaxy, Backup Radar = Radar, Quoter = Cosmos.
+// The list is ordered, and that order is the order the groups appear in.
+window.SCALEPAD_PRODUCTS = [
+  { id: 'scalepad-cs', name: 'ScalePad CS', accent: '#489D7E' },
+  { id: 'controlmap', name: 'ControlMap', accent: '#683568' },
+  { id: 'quoter', name: 'Quoter', accent: '#B71E74' },
+  { id: 'backup-radar', name: 'Backup Radar', accent: '#226093' },
+];
+
 window.SCALEPAD_UTILITIES = [
   {
     id: 'tenant-migration',
+    product: 'scalepad-cs',
     name: 'Tenant migration',
     description: 'Copy client data between two ScalePad tenants with a tracked run.',
     icon: 'swap',
-    accent: '#226093',
     status: 'ready',
   },
   {
     id: 'client-cleanup',
+    product: 'scalepad-cs',
     name: 'Client clean up',
     description: 'Remove client data by record type, or your own templates and tags.',
     icon: 'eraser',
-    accent: '#BB4A26',
+    accent: '#BB4A26', // Red Alert: this one deletes, and should not look like the others
     status: 'ready',
   },
   {
     id: 'template-responses',
+    product: 'scalepad-cs',
     name: 'Template response types',
     description: 'Add a response type to an assessment template without losing its content or history.',
     icon: 'grid',
-    accent: '#226093',
     status: 'ready',
   },
   {
     id: 'controlmap-tenant',
-    name: 'ControlMap tenant migration',
+    product: 'controlmap',
+    name: 'Tenant migration',
     description: 'Copy a client’s compliance content from one ControlMap tenant into another.',
     icon: 'swap',
-    accent: '#683568',
     status: 'ready',
   },
   {
     id: 'controlmap-sync',
-    name: 'ControlMap workstream sync',
+    product: 'controlmap',
+    name: 'Workstream sync',
     description: 'Review ControlMap risks and action items, then sync priorities into ScalePad CS.',
     icon: 'grid',
-    accent: '#683568',
     status: 'ready',
   },
 ];

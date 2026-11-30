@@ -3,6 +3,9 @@ const LAST_VIEW_KEY = 'sidePanelLastView';
 const SOURCES = window.MIGRATION_SOURCES || [];
 const UTILITIES = window.SCALEPAD_UTILITIES || [];
 const STATUS_LABELS = window.STATUS_LABELS || {};
+const PRODUCTS = window.SCALEPAD_PRODUCTS || [];
+const productById = (id) => PRODUCTS.find((p) => p.id === id) || null;
+const utilityAccent = (utility) => utility.accent || productById(utility.product)?.accent || '#7E8081';
 
 const state = {
   view: 'home',
@@ -248,23 +251,45 @@ function renderHome() {
 }
 
 function utilityIcon(utility) {
+  const accent = utilityAccent(utility);
   const el = h('span', { class: 'util-icon' }, icon(utility.icon));
-  el.style.background = utility.accent + '1A';
-  el.style.color = utility.accent;
+  el.style.background = accent + '1A';
+  el.style.color = accent;
   return el;
 }
 
 // ---------- utilities ----------
 
 function renderUtilities() {
-  $('utilityList').replaceChildren(...UTILITIES.map((utility) => h('button', {
+  const card = (utility) => h('button', {
     class: 'utility-card', type: 'button', onclick: () => selectUtility(utility),
   },
   utilityIcon(utility),
   h('span', {},
     h('span', { class: 'top' }, h('strong', { text: utility.name }), statusChip(utility.status)),
     h('p', { text: utility.description })),
-  )));
+  );
+
+  // Grouped by product, in the registry's order, so the list stays readable as it grows.
+  // Anything without a product, or with one not in the registry, falls to the end under Other.
+  const blocks = [];
+  const placed = new Set();
+  for (const product of PRODUCTS) {
+    const mine = UTILITIES.filter((u) => u.product === product.id);
+    if (!mine.length) continue;
+    for (const u of mine) placed.add(u.id);
+    blocks.push(h('div', { class: 'util-group-head' },
+      h('span', { class: 'util-group-dot', style: 'background:' + product.accent }),
+      h('span', { text: product.name }),
+      h('span', { class: 'util-group-count', text: String(mine.length) })));
+    blocks.push(...mine.map(card));
+  }
+  const rest = UTILITIES.filter((u) => !placed.has(u.id));
+  if (rest.length) {
+    blocks.push(h('div', { class: 'util-group-head' }, h('span', { class: 'util-group-dot' }), h('span', { text: 'Other' })));
+    blocks.push(...rest.map(card));
+  }
+  $('utilityList').replaceChildren(...blocks);
 }
 
 // ---------- Outcome classification ----------
@@ -335,7 +360,7 @@ const ISSUE_AREAS = {
   'strategyoverview-questionnaires': { label: 'Strategy Overview · Templates', where: { view: 'source', sourceId: 'strategyoverview', step: 'templates' } },
   'strategyoverview-clients': { label: 'Strategy Overview · Client data', where: { view: 'source', sourceId: 'strategyoverview', step: 'clients' } },
   controlmap: { label: 'ControlMap workstream sync', where: { view: 'utility', utilityId: 'controlmap-sync' } },
-  tenant: { label: 'Tenant migration', where: { view: 'utility', utilityId: 'tenant-migration' } },
+  tenant: { label: 'ScalePad CS tenant migration', where: { view: 'utility', utilityId: 'tenant-migration' } }, // qualified: ControlMap has one too
   cleanup: { label: 'Client clean up', where: { view: 'utility', utilityId: 'client-cleanup' } },
 };
 const ISSUE_PLAIN = [
@@ -529,7 +554,10 @@ function renderUtility() {
     h('button', { class: 'back-btn', type: 'button', onclick: () => setView('utilities') }, icon('back'), 'Utilities'),
     h('div', { class: 'detail-head' },
       utilityIcon(utility),
-      h('div', { class: 'title' }, h('h1', { id: 'utilityTitle', text: utility.name }), h('p', { text: utility.description }))),
+      h('div', { class: 'title' },
+        productById(utility.product) ? h('span', { class: 'eyebrow', text: productById(utility.product).name }) : '',
+        h('h1', { id: 'utilityTitle', text: utility.name }),
+        h('p', { text: utility.description }))),
   ];
   const body = isConnected() ? (UTILITY_RENDERERS[utility.id] || (() => ''))() : connectCallout();
   $('utilityDetail').replaceChildren(...head, body);

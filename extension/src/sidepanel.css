@@ -145,6 +145,12 @@ h1, h2, h3, p { margin: 0; }
 .utility-card strong { font-size: 15px; font-weight: 600; }
 .utility-card p { font-size: 13px; color: var(--text-2); }
 
+/* utility groups */
+.util-group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 2px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); }
+.util-group-head:first-child { margin-top: 0; }
+.util-group-dot { width: 8px; height: 8px; border-radius: 3px; background: var(--moon-rock); flex: none; }
+.util-group-count { margin-left: auto; font-weight: 600; letter-spacing: 0; color: var(--text-3); }
+
 /* chips */
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
 .chip-success { background: var(--success-bg); color: var(--success-fg); }
