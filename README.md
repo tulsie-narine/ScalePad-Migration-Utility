@@ -327,7 +327,7 @@ Every item is also collected in the **Migration issues** centre (the clipboard i
 | Problem | Fix |
 | --- | --- |
 | "Open … in this tab first" | Switch to a tab where you're signed in to that tool, then try again. |
-| "Your session needs refreshing" | Reload the source app's tab (the utility often does this for you), then try again. |
+| "Your session needs refreshing" | Reload the source app's tab (the utility often does this for you), then try again. Propel signs you in with a cookie, so this now reflects what Propel itself says rather than a stored expiry date. |
 | Strategy Overview shows no data | Reload the Strategy Overview tab once after allowing access. |
 | A client isn't matched | Search for it in the client's row and click it, or choose **Skip — don't migrate**. Your choice is remembered. |
 | "Worth a look: answers without a matching question" | The template changed since the audit was taken. The unmatched answers are listed in the assessment's notes. |

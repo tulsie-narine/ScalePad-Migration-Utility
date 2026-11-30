@@ -21,20 +21,48 @@
    * args: { mode: 'list' } | { mode: 'detail', ids: string[] }
    */
   async function propelPageExtract(args) {
-    // Propel stores { token, expiration, refreshToken } as JSON under access_token.
-    // We only read it; refreshing is left to the Propel app (it rotates the refresh token).
+    // Propel used to keep { token, expiration, refreshToken } in localStorage under
+    // access_token and authenticate with a bearer header. It now authenticates with an
+    // HttpOnly cookie and publishes only the expiry, as Unix seconds, in the readable
+    // __Host-ACCESS-TOKEN-EXPIRES cookie. The old localStorage blob is left behind and never
+    // updated again, so gating on it locks us out of a perfectly good session — and no amount
+    // of clicking in Propel can help, because nothing writes that key any more. Cookies ride
+    // along on a same-origin fetch, so the cookie expiry is the source of truth when present
+    // and the stored token is only a fallback for tenants still on the old scheme.
+    const readCookie = (name) => {
+      const hit = document.cookie.match('(?:^|;\\s*)' + name.replace(/[-.]/g, '\\$&') + '=([^;]*)');
+      return hit ? decodeURIComponent(hit[1]) : null;
+    };
+    const cookieExpiryMs = () => {
+      const raw = readCookie('__Host-ACCESS-TOKEN-EXPIRES');
+      if (!raw) return null;
+      const seconds = Number(raw);
+      if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
+      const parsed = Date.parse(raw);
+      return Number.isNaN(parsed) ? null : parsed;
+    };
     let session = null;
     try { session = JSON.parse(localStorage.getItem('access_token') || 'null'); } catch (_e) { session = null; }
     const token = session && session.token;
+    const tokenExpiry = session && session.expiration ? Date.parse(session.expiration) : null;
+    const tokenLive = !!token && (!tokenExpiry || Number.isNaN(tokenExpiry) || tokenExpiry > Date.now());
+    const cookieExpiry = cookieExpiryMs();
+    const expiredMessage = 'Your Propel session needs refreshing. Click anywhere in Propel, then try again.';
     const local = args.mode === 'convertHtml';
-    if (!token && !local) return { ok: false, error: 'Not signed in to Propel in this tab.' };
-    if (!local && session.expiration && Date.parse(session.expiration) <= Date.now()) {
-      return { ok: false, error: 'Your Propel session needs refreshing. Click anywhere in Propel, then try again.' };
+    // The cookie's expiry rolls every few minutes and a backgrounded tab renews it late, so a
+    // clock check here would start failing again mid-run. When the cookie is present we make
+    // the call and let a 401 be the answer. The clock is only consulted for the old scheme,
+    // where there is nothing else to go on.
+    if (!local && cookieExpiry == null) {
+      if (!token) return { ok: false, error: 'Not signed in to Propel in this tab.' };
+      if (!tokenLive) return { ok: false, error: expiredMessage };
     }
     const api = async (path) => {
-      const res = await fetch(location.origin + '/api' + path, {
-        headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.api+json, application/json' },
-      });
+      const headers = { Accept: 'application/vnd.api+json, application/json' };
+      if (tokenLive) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch(location.origin + '/api' + path, { headers, credentials: 'same-origin' });
+      // Let Propel itself be the judge of the session, rather than a stale clock.
+      if (res.status === 401 || res.status === 419) throw new Error(expiredMessage);
       if (!res.ok) throw new Error('Propel ' + path + ' → ' + res.status);
       return res.json();
     };
