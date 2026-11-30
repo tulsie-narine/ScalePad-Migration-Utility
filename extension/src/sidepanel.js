@@ -1809,7 +1809,8 @@ function renderSettings() {
   const accessCard = h('section', { class: 'card', 'aria-labelledby': 'accessTitle' },
     h('h2', { id: 'accessTitle', class: 'card-title', text: 'Source page access' }),
     h('p', { class: 'muted', text: 'The utility reads pages on these sites only after you allow it.' }),
-    h('div', { style: 'margin-top:8px' }, ...SOURCES.map((source) => {
+    // Only sources that are actually built: nothing else should be able to ask for a host.
+    h('div', { style: 'margin-top:8px' }, ...SOURCES.filter((source) => source.status !== 'planned').map((source) => {
       const granted = !!state.access[source.id];
       return h('div', { class: 'access-row' },
         makeLogo(source),
@@ -1975,6 +1976,8 @@ async function recordEvent(label, detail) {
 
 async function loadAccess() {
   for (const source of SOURCES) {
+    // A source that isn't built has no host permission in the manifest, so there is nothing to check.
+    if (source.status === 'planned') { state.access[source.id] = false; continue; }
     if (source.alwaysGranted) { state.access[source.id] = true; continue; }
     const response = await send({ type: 'GET_VENDOR_ACCESS', origins: source.origins });
     state.access[source.id] = !!response.data?.granted;
@@ -2071,7 +2074,11 @@ function renderGenericSource(source) {
     ),
   );
 
-  const actions = h('section', { class: 'card' },
+  const actions = source.status === 'planned'
+    ? h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Not built yet' }),
+      h('p', { class: 'muted', text: 'This migration is still being built, so the utility does not read ' + source.origins[0].replace('https://', '').replace('/*', '') + ' and does not ask for access to it.' }))
+    : h('section', { class: 'card' },
     !granted
       ? h('div', {},
         h('h2', { class: 'card-title', text: 'Allow page access' }),

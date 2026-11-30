@@ -2227,7 +2227,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         }
         case 'GET_VENDOR_ACCESS': {
           const origins = Array.isArray(message.origins) ? message.origins : [];
-          const granted = origins.length ? await chrome.permissions.contains({ origins }) : false;
+          // An origin the manifest doesn't declare makes contains() throw; that just means "no".
+          const granted = origins.length ? await chrome.permissions.contains({ origins }).catch(() => false) : false;
           return sendResponse({ ok: true, data: { granted, origins } });
         }
         case 'REQUEST_VENDOR_ACCESS': {
