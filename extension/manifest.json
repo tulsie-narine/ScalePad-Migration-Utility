@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ScalePad Migration Utility",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "A browser-side workspace for migrating data from other platforms into ScalePad products.",
   "action": {
     "default_title": "Open ScalePad Migration Utility"
@@ -28,7 +28,11 @@
     "https://*.strategyoverview.com/*",
     "https://*.propelyourmsp.com/*",
     "https://api.vanta.com/*",
-    "https://api.vanta-gov.com/*"
+    "https://api.vanta-gov.com/*",
+    "https://public-api.drata.com/*",
+    "https://public-api.eu.drata.com/*",
+    "https://public-api.apac.drata.com/*",
+    "https://*.amazonaws.com/*"
   ],
   "content_scripts": [
     {

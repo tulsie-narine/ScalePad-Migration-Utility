@@ -28,6 +28,7 @@
   - [MyITProcess](#myitprocess)
   - [Strategy Overview](#strategy-overview)
   - [Vanta → ControlMap](#vanta--controlmap)
+  - [Drata → ControlMap](#drata--controlmap)
   - [Coming soon: vCIO Toolbox and ConnectWise CPQ](#coming-soon)
 - [ScalePad utilities](#scalepad-utilities)
 - [Checking results and fixing issues](#checking-results-and-fixing-issues)
@@ -49,6 +50,7 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
 | **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
 | **Vanta** | ControlMap | Controls, evidence and files, policies, risks, vendors | 🧪 In progress |
+| **Drata** | ControlMap | Controls with readiness, policies with text, evidence and files, risks, vendors | 🧪 In progress |
 
 It also includes five **ScalePad utilities**: Tenant migration, Client clean up, Template response types, ControlMap tenant migration and ControlMap workstream sync.
 
@@ -232,6 +234,28 @@ Unlike the other sources, Vanta is read through its API rather than its web page
 | *(optional)* Test and document results | Estimated control status | Off by default, and labelled as an estimate. |
 
 Not migrated: frameworks (enable them on the ControlMap client first), people, assets, Vanta's automated tests and integrations, audits, Trust Center and questionnaires.
+
+### Drata → ControlMap
+
+**In progress:** built from Drata's API documentation (Public API v2) and not yet run against a live Drata account. Always use **Dry run** first.
+
+Like Vanta, Drata is read through its API into one ControlMap client, using the same steps. Drata's API carries more than Vanta's: real control readiness, full policy text, and risk treatment.
+
+1. **Create a Drata API key.** In Drata, open **Settings → API Keys → Create API Key**. Choose the **All read** access level and a short expiry. The key is shown once.
+2. **Connect.** On the Drata page in the panel, choose the region (North America, Europe or Asia Pacific), paste the key and click **Connect Drata**. Chrome asks for access to Drata's API and to the storage links Drata uses for file downloads. The key is kept in memory for this browser session only. Revoke it in Drata when you're done.
+3. **Choose.** Pick the ControlMap client and the Drata **workspace** (frameworks, controls and evidence belong to a workspace; policies, risks and vendors are account-wide), then the frameworks and what to bring. New controls need a control set and family, which must already exist in ControlMap.
+4. **Check readiness, Dry run, then Migrate.** Drata allows about 500 requests a minute.
+
+| Drata | Becomes in ControlMap | Notes |
+|---|---|---|
+| Controls in the chosen frameworks (or every active control, if you include them) | Controls linked to the framework's requirements | Matched to existing controls by code or name first. Owner by email. Activity, question and rationale go into the implementation notes. |
+| Control readiness | Control status | On by default: ready → Implemented; some passing tests or valid evidence → Partially Implemented; otherwise Not Implemented. |
+| Policies | Policies with their text (split into sections at headings), owner and linked controls | New policies start In Review; Drata's approval history stays in Drata. |
+| Evidence and its artifacts | Evidence linked to its controls, with files attached and link artifacts added as links | Automated test results have no file and are skipped. |
+| Risks | Risks with impact, likelihood, category and owner, linked to controls | Treatment and residual scores go into the description. Scores above 5 (larger risk matrices) go into the description too. |
+| Vendors | Vendors with description, contact, risk level and website link | Names over 45 characters are shortened; the full name is kept in the description. |
+
+Not migrated: frameworks (enable them on the ControlMap client first), personnel and compliance checks, devices, assets, monitoring test logic, audits, vendor documents.
 
 <a id="coming-soon"></a>
 ### Coming soon: vCIO Toolbox and ConnectWise CPQ

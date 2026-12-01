@@ -82,6 +82,21 @@ window.MIGRATION_SOURCES = [
     startUrl: 'https://app.vanta.com/',
     status: 'building', // built from the API docs; not yet run against a live Vanta account
   },
+  {
+    id: 'drata',
+    name: 'Drata',
+    tagline: 'Compliance program into ControlMap',
+    description: 'Move your Drata controls (with readiness), policies with their text, evidence and files, risks and vendors into ControlMap.',
+    destination: 'ControlMap',
+    fallback: 'DR',
+    logo: '../icons/drata-logo.png',
+    // API-to-API: reads Drata's Public API v2 with a read-only API key (see drata.js). EU and APAC
+    // tenants use public-api.eu / public-api.apac.drata.com; files download from signed storage links.
+    origins: ['https://public-api.drata.com/*'],
+    match: /^https:\/\/app\.drata\.com\//i,
+    startUrl: 'https://app.drata.com/',
+    status: 'building', // built from the API docs; not yet run against a live Drata account
+  },
 ];
 
 // Which ScalePad product a utility belongs to. Accents are the canonical product accents:

@@ -1,4 +1,4 @@
-importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js');
+importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js');
 
 const API_BASE = 'https://api.scalepad.com';
 const LMX_REQUEST_TIMEOUT_MS = 30000;
@@ -2170,6 +2170,24 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await listAccountItems(message.types || Object.keys(TEMPLATE_TYPES)) });
         case 'CLEANUP_DELETE_ACCOUNT_ITEMS':
           return sendResponse({ ok: true, data: await deleteAccountItems(message.items || []) });
+        case 'DRATA_STATUS':
+          return sendResponse({ ok: true, data: await self.Drata.drataStatus() });
+        case 'DRATA_CONNECT':
+          return sendResponse({ ok: true, data: await self.Drata.drataConnect(message.payload || {}) });
+        case 'DRATA_DISCONNECT':
+          return sendResponse({ ok: true, data: await self.Drata.drataDisconnect() });
+        case 'DRATA_WORKSPACES':
+          return sendResponse({ ok: true, data: await self.Drata.drataWorkspaces() });
+        case 'DRATA_FRAMEWORKS':
+          return sendResponse({ ok: true, data: await self.Drata.drataFrameworks(message.payload || {}) });
+        case 'DRATA_CM_CLIENTS':
+          return sendResponse({ ok: true, data: await cmtClients('dest') });
+        case 'DRATA_CM_LOOKUPS':
+          return sendResponse({ ok: true, data: await self.Vanta.vantaCmLookups(message.payload || {}) });
+        case 'DRATA_PREFLIGHT':
+          return sendResponse({ ok: true, data: await self.Drata.drataPreflight(message.payload || {}) });
+        case 'DRATA_MIGRATE_STEP':
+          return sendResponse({ ok: true, data: await self.Drata.drataStep(message.payload || {}) });
         case 'VANTA_STATUS':
           return sendResponse({ ok: true, data: await self.Vanta.vantaStatus() });
         case 'VANTA_CONNECT':

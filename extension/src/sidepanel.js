@@ -363,6 +363,7 @@ const ISSUE_AREAS = {
   tenant: { label: 'ScalePad CS tenant migration', where: { view: 'utility', utilityId: 'tenant-migration' } }, // qualified: ControlMap has one too
   cleanup: { label: 'Client clean up', where: { view: 'utility', utilityId: 'client-cleanup' } },
   vanta: { label: 'Vanta → ControlMap', where: { view: 'source', sourceId: 'vanta' } },
+  drata: { label: 'Drata → ControlMap', where: { view: 'source', sourceId: 'drata' } },
 };
 const ISSUE_PLAIN = [
   [/^Not created:.*(firewall|403)/i, 'ScalePad CS refused some of this item’s text, so it was not created. Update the extension (newer versions leave the blocked line out) and create it again.'],
@@ -2085,151 +2086,198 @@ function renderSource() {
   const source = sourceById(state.sourceId);
   if (!source) return setView('home');
   if (ENGINES[source.id]) { useEngine(source.id); renderPropel(source); }
-  else if (source.id === 'vanta') renderVantaSource(source);
+  else if (GRC_SOURCES[source.id]) renderGrcSource(source);
   else renderGenericSource(source);
 }
 
-// ----- Vanta → ControlMap -----
-// API-to-API: Vanta's Manage API (read-only app the user creates) into one ControlMap client.
-// The run goes one record type at a time so the panel can show progress, and every type is
-// recorded in a ledger so a re-run only fills gaps.
+// ----- GRC → ControlMap (Vanta, Drata) -----
+// API-to-API migrations into one ControlMap client. Each source supplies its connect form and a
+// few words; the flow is shared: connect → choose → check readiness → dry run → migrate. The run
+// goes one record type at a time so the panel can show progress, and every type is recorded in a
+// ledger so a re-run only fills gaps.
 
-const VANTA_OBJECTS = {
+const GRC_OBJECTS = {
   controls: 'Controls',
   policies: 'Policies',
   evidence: 'Evidence & files',
   risks: 'Risks',
   vendors: 'Vendors',
 };
-const VANTA_ORDER = ['controls', 'policies', 'evidence', 'risks', 'vendors'];
+const GRC_ORDER = ['controls', 'policies', 'evidence', 'risks', 'vendors'];
 
-function vantaState() {
-  if (!state.vanta) {
-    state.vanta = {
-      status: null, frameworks: null, cmClients: null, loading: false, busy: false, error: null,
-      region: 'us', clientId: '', cmClientId: '', frameworkIds: new Set(), objects: new Set(VANTA_ORDER),
-      includeLibrary: true, deriveStatus: false, controlSet: '', controlFamily: '', lookups: null,
+const GRC_SOURCES = {
+  vanta: {
+    msg: 'VANTA',
+    regions: [['us', 'US, EU or AU (api.vanta.com)', 'https://api.vanta.com/*'], ['gov', 'Vanta for Government (api.vanta-gov.com)', 'https://api.vanta-gov.com/*']],
+    steps: [
+      'In Vanta, open Settings → Developer Console (needs a Vanta admin).',
+      'Create an application for this migration only, with the read-only scope vanta-api.all:read.',
+      'Paste its client ID and secret below. Delete the application in Vanta when the migration is done.',
+    ],
+    fields: [['clientId', 'Client ID', 'text'], ['clientSecret', 'Client secret', 'password']],
+    secretHelp: 'Kept in memory for this browser session only, never saved to disk. Vanta allows one active login per application, so don’t reuse an app another tool depends on.',
+    connectedText: (s) => (s.frameworks ?? '?') + ' framework(s) available. The connection lasts for this browser session only.',
+    library: ['Include Vanta’s standard controls', 'Off: only your custom controls. On: also the Vanta library controls in the chosen frameworks. Controls that already exist in ControlMap with the same code or name are matched, not duplicated.', true],
+    status: ['Estimate control status from Vanta results', 'Vanta’s API has no control status. When on, a control whose tests and documents are all OK is set to Implemented, partly OK to Partially Implemented. Off: status is left for you to set.', false],
+    statusPhase: 'Setting estimated control status…',
+    rate: 'Vanta allows about 50 requests a minute, so a large account takes a few minutes.',
+    untested: 'Built from Vanta’s API documentation and not yet run against a live Vanta account. Use Dry run first and check the results in ControlMap.',
+  },
+  drata: {
+    msg: 'DRATA',
+    regions: [['na', 'North America (public-api.drata.com)', 'https://public-api.drata.com/*'], ['eu', 'Europe (public-api.eu.drata.com)', 'https://public-api.eu.drata.com/*'], ['apac', 'Asia Pacific (public-api.apac.drata.com)', 'https://public-api.apac.drata.com/*']],
+    steps: [
+      'In Drata, open Settings → API Keys and click Create API Key.',
+      'Choose the "All read" access level and a short expiry. The key is shown once.',
+      'Paste it below. Revoke the key in Drata when the migration is done.',
+    ],
+    fields: [['apiKey', 'API key', 'password']],
+    secretHelp: 'Kept in memory for this browser session only, never saved to disk.',
+    connectedText: (s) => (s.workspaces ?? '?') + ' workspace(s) available. The connection lasts for this browser session only.',
+    // Evidence and policy files download from Drata's signed storage links.
+    extraOrigins: ['https://*.amazonaws.com/*'],
+    workspaces: true,
+    library: ['Include controls outside the chosen frameworks', 'Off: only controls linked to the chosen frameworks. On: every active control in the workspace. Controls that already exist in ControlMap with the same code or name are matched, not duplicated.', false],
+    status: ['Set control status from Drata readiness', 'Drata marks each control ready or not. Ready becomes Implemented; some passing tests or valid evidence becomes Partially Implemented; otherwise Not Implemented.', true],
+    statusPhase: 'Setting control status from Drata…',
+    rate: 'Drata allows about 500 requests a minute.',
+    untested: 'Built from Drata’s API documentation and not yet run against a live Drata account. Use Dry run first and check the results in ControlMap.',
+  },
+};
+
+function grcState(id) {
+  state.grc = state.grc || {};
+  if (!state.grc[id]) {
+    const cfg = GRC_SOURCES[id];
+    state.grc[id] = {
+      status: null, frameworks: null, workspaces: null, workspaceId: '', cmClients: null, loading: false, busy: false, error: null,
+      region: cfg.regions[0][0], form: {}, cmClientId: '', frameworkIds: new Set(), objects: new Set(GRC_ORDER),
+      includeLibrary: cfg.library[2], deriveStatus: cfg.status[2], controlSet: '', controlFamily: '', lookups: null,
       preflight: null, dryRun: null, result: null, phase: '',
     };
   }
-  return state.vanta;
+  return state.grc[id];
 }
-const rerenderVanta = () => { if (state.view === 'source' && state.sourceId === 'vanta') renderSource(); };
+const rerenderGrc = (id) => { if (state.view === 'source' && state.sourceId === id) renderSource(); };
+const grcSend = (id, type, payload) => send({ type: GRC_SOURCES[id].msg + '_' + type, ...(payload ? { payload } : {}) });
 
-async function vantaInit() {
-  const v = vantaState();
-  if (v.status || v.loading) return;
-  v.loading = true;
-  const res = await send({ type: 'VANTA_STATUS' });
-  v.loading = false;
-  v.status = res.ok ? res.data : { connected: false };
-  if (v.status.connected) await vantaLoadBasics();
-  rerenderVanta();
-}
-
-async function vantaConnect() {
-  const v = vantaState();
-  const clientId = $('vantaClientId')?.value.trim();
-  const clientSecret = $('vantaClientSecret')?.value.trim();
-  if (!clientId || !clientSecret) { v.error = 'Paste both the client ID and the client secret.'; return rerenderVanta(); }
-  // Host access to Vanta's API is requested here, from the click, as Chrome requires.
-  const origin = v.region === 'gov' ? 'https://api.vanta-gov.com/*' : 'https://api.vanta.com/*';
-  const granted = await chrome.permissions.request({ origins: [origin] }).catch(() => false);
-  if (!granted) { v.error = 'Chrome access to ' + origin.replace('/*', '') + ' is needed to read Vanta.'; return rerenderVanta(); }
-  v.busy = true; v.error = null; rerenderVanta();
-  const res = await send({ type: 'VANTA_CONNECT', payload: { clientId, clientSecret, region: v.region } });
-  v.busy = false;
-  if (!res.ok) { v.error = res.error; return rerenderVanta(); }
-  v.status = res.data;
-  v.clientId = clientId;
-  await vantaLoadBasics();
-  await recordEvent('Connected Vanta', res.data.frameworks + ' framework(s)');
-  rerenderVanta();
+async function grcInit(id) {
+  const g = grcState(id);
+  if (g.status || g.loading) return;
+  g.loading = true;
+  const res = await grcSend(id, 'STATUS');
+  g.loading = false;
+  g.status = res.ok ? res.data : { connected: false };
+  if (g.status.connected) await grcLoadBasics(id);
+  rerenderGrc(id);
 }
 
-async function vantaDisconnect() {
-  await send({ type: 'VANTA_DISCONNECT' });
-  state.vanta = null;
-  rerenderVanta();
+async function grcConnect(id) {
+  const cfg = GRC_SOURCES[id];
+  const g = grcState(id);
+  const values = Object.fromEntries(cfg.fields.map(([key]) => [key, ($('grc-' + id + '-' + key)?.value || '').trim()]));
+  if (cfg.fields.some(([key]) => !values[key])) { g.error = 'Fill in ' + cfg.fields.map(([, label]) => label.toLowerCase()).join(' and ') + '.'; return rerenderGrc(id); }
+  // Host access is requested here, from the click, as Chrome requires.
+  const origins = [cfg.regions.find(([r]) => r === g.region)[2], ...(cfg.extraOrigins || [])];
+  const granted = await chrome.permissions.request({ origins }).catch(() => false);
+  if (!granted) { g.error = 'Chrome access to ' + origins.map((o) => o.replace('/*', '')).join(' and ') + ' is needed.'; return rerenderGrc(id); }
+  g.busy = true; g.error = null; rerenderGrc(id);
+  const res = await grcSend(id, 'CONNECT', { ...values, region: g.region });
+  g.busy = false;
+  if (!res.ok) { g.error = res.error; return rerenderGrc(id); }
+  g.status = res.data;
+  for (const [key, , kind] of cfg.fields) if (kind !== 'password') g.form[key] = values[key];
+  await grcLoadBasics(id);
+  await recordEvent('Connected ' + sourceById(id).name, '');
+  rerenderGrc(id);
 }
 
-async function vantaLoadBasics() {
-  const v = vantaState();
-  const [fw, cm] = await Promise.all([send({ type: 'VANTA_FRAMEWORKS' }), send({ type: 'VANTA_CM_CLIENTS' })]);
-  if (fw.ok) { v.frameworks = fw.data; if (!v.frameworkIds.size) for (const f of fw.data) v.frameworkIds.add(f.id); } else v.error = fw.error;
-  if (cm.ok) v.cmClients = cm.data; else v.error = cm.error;
+async function grcDisconnect(id) {
+  await grcSend(id, 'DISCONNECT');
+  state.grc[id] = null;
+  rerenderGrc(id);
 }
 
-async function vantaLoadLookups() {
-  const v = vantaState();
-  v.lookups = null;
-  if (!v.cmClientId) return rerenderVanta();
-  const res = await send({ type: 'VANTA_CM_LOOKUPS', payload: { cmClientId: v.cmClientId } });
+async function grcLoadBasics(id) {
+  const cfg = GRC_SOURCES[id];
+  const g = grcState(id);
+  if (cfg.workspaces && !g.workspaces) {
+    const ws = await grcSend(id, 'WORKSPACES');
+    if (ws.ok) { g.workspaces = ws.data; g.workspaceId = g.workspaceId || String((ws.data.find((w) => w.primary) || ws.data[0])?.id || ''); } else g.error = ws.error;
+  }
+  const [fw, cm] = await Promise.all([grcSend(id, 'FRAMEWORKS', { workspaceId: g.workspaceId }), g.cmClients ? null : grcSend(id, 'CM_CLIENTS')]);
+  if (fw.ok) { g.frameworks = fw.data; g.frameworkIds = new Set(fw.data.map((f) => String(f.id))); } else g.error = fw.error;
+  if (cm) { if (cm.ok) g.cmClients = cm.data; else g.error = cm.error; }
+}
+
+async function grcLoadLookups(id) {
+  const g = grcState(id);
+  g.lookups = null;
+  if (!g.cmClientId) return rerenderGrc(id);
+  const res = await grcSend(id, 'CM_LOOKUPS', { cmClientId: g.cmClientId });
   if (res.ok) {
-    v.lookups = res.data;
-    if (!v.lookups.controlSets.includes(v.controlSet)) v.controlSet = v.lookups.controlSets[0] || '';
-    if (!v.lookups.controlFamilies.includes(v.controlFamily)) v.controlFamily = v.lookups.controlFamilies[0] || '';
-  } else v.error = res.error;
-  rerenderVanta();
+    g.lookups = res.data;
+    if (!g.lookups.controlSets.includes(g.controlSet)) g.controlSet = g.lookups.controlSets[0] || '';
+    if (!g.lookups.controlFamilies.includes(g.controlFamily)) g.controlFamily = g.lookups.controlFamilies[0] || '';
+  } else g.error = res.error;
+  rerenderGrc(id);
 }
 
-function vantaPayload(extra = {}) {
-  const v = vantaState();
+function grcPayload(id, extra = {}) {
+  const g = grcState(id);
   return {
-    cmClientId: v.cmClientId, frameworkIds: [...v.frameworkIds], objects: VANTA_ORDER.filter((k) => v.objects.has(k)),
-    includeLibrary: v.includeLibrary, deriveStatus: v.deriveStatus, controlSet: v.controlSet, controlFamily: v.controlFamily, ...extra,
+    cmClientId: g.cmClientId, workspaceId: g.workspaceId, frameworkIds: [...g.frameworkIds], objects: GRC_ORDER.filter((k) => g.objects.has(k)),
+    includeLibrary: g.includeLibrary, deriveStatus: g.deriveStatus, controlSet: g.controlSet, controlFamily: g.controlFamily, ...extra,
   };
 }
 
-async function vantaPreflight() {
-  const v = vantaState();
-  v.busy = true; v.error = null; v.preflight = null; v.dryRun = null; v.result = null;
-  v.phase = 'Reading Vanta and ControlMap… Vanta allows about 50 requests a minute, so a large account takes a few minutes.';
-  rerenderVanta();
-  const res = await send({ type: 'VANTA_PREFLIGHT', payload: vantaPayload() });
-  v.busy = false; v.phase = '';
-  if (!res.ok) v.error = res.error; else v.preflight = res.data;
-  rerenderVanta();
+async function grcPreflight(id) {
+  const g = grcState(id);
+  g.busy = true; g.error = null; g.preflight = null; g.dryRun = null; g.result = null;
+  g.phase = 'Reading ' + sourceById(id).name + ' and ControlMap… ' + GRC_SOURCES[id].rate;
+  rerenderGrc(id);
+  const res = await grcSend(id, 'PREFLIGHT', grcPayload(id));
+  g.busy = false; g.phase = '';
+  if (!res.ok) g.error = res.error; else g.preflight = res.data;
+  rerenderGrc(id);
 }
 
-async function vantaRun(dryRun) {
-  const v = vantaState();
-  const client = (v.cmClients || []).find((c) => c.id === v.cmClientId);
-  const types = VANTA_ORDER.filter((k) => v.objects.has(k));
+async function grcRun(id, dryRun) {
+  const cfg = GRC_SOURCES[id];
+  const g = grcState(id);
+  const name = sourceById(id).name;
+  const client = (g.cmClients || []).find((c) => c.id === g.cmClientId);
+  const types = GRC_ORDER.filter((k) => g.objects.has(k));
   if (!client || !types.length) return;
-  if (!dryRun && !confirm('Migrate ' + types.map((k) => VANTA_OBJECTS[k].toLowerCase()).join(', ') + ' from Vanta into the ControlMap client "' + client.name + '"?\n\n'
+  if (!dryRun && !confirm('Migrate ' + types.map((k) => GRC_OBJECTS[k].toLowerCase()).join(', ') + ' from ' + name + ' into the ControlMap client "' + client.name + '"?\n\n'
     + 'This creates records in ControlMap. Records already migrated are skipped.')) return;
-  v.busy = true; v.error = null;
+  g.busy = true; g.error = null;
   const out = { counts: {}, notes: [], errors: [] };
-  if (dryRun) v.dryRun = null; else v.result = null;
-  for (const type of types) {
-    v.phase = (dryRun ? 'Checking ' : 'Migrating ') + VANTA_OBJECTS[type].toLowerCase() + '…';
-    rerenderVanta();
-    const res = await send({ type: 'VANTA_MIGRATE_STEP', payload: vantaPayload({ type, dryRun: !!dryRun }) });
-    if (!res.ok) { out.errors.push(VANTA_OBJECTS[type] + ': ' + res.error); continue; }
+  if (dryRun) g.dryRun = null; else g.result = null;
+  const run = async (type, phase) => {
+    g.phase = phase;
+    rerenderGrc(id);
+    const res = await grcSend(id, 'MIGRATE_STEP', grcPayload(id, { type, dryRun: !!dryRun }));
+    if (!res.ok) { out.errors.push((GRC_OBJECTS[type] || type) + ': ' + res.error); return; }
     Object.assign(out.counts, res.data.counts);
     out.notes.push(...res.data.notes);
     out.errors.push(...res.data.errors);
-  }
-  if (!dryRun && v.deriveStatus && v.objects.has('controls')) {
-    v.phase = 'Setting estimated control status…';
-    rerenderVanta();
-    const res = await send({ type: 'VANTA_MIGRATE_STEP', payload: vantaPayload({ type: 'status', dryRun: false }) });
-    if (res.ok) { Object.assign(out.counts, res.data.counts); out.notes.push(...res.data.notes); out.errors.push(...res.data.errors); } else out.errors.push('Status: ' + res.error);
-  }
-  v.busy = false; v.phase = '';
-  if (dryRun) v.dryRun = out; else {
-    v.result = out;
-    setItemIssues('vanta', 'Vanta → ' + client.name, [...out.errors.map((e) => ({ severity: 'error', detail: e })), ...out.notes.map((n) => ({ severity: 'warning', detail: n }))]);
+  };
+  for (const type of types) await run(type, (dryRun ? 'Checking ' : 'Migrating ') + GRC_OBJECTS[type].toLowerCase() + '…');
+  if (!dryRun && g.deriveStatus && g.objects.has('controls')) await run('status', cfg.statusPhase);
+  g.busy = false; g.phase = '';
+  if (dryRun) g.dryRun = out; else {
+    g.result = out;
+    setItemIssues(id, name + ' → ' + client.name, [...out.errors.map((e) => ({ severity: 'error', detail: e })), ...out.notes.map((n) => ({ severity: 'warning', detail: n }))]);
     await saveIssues();
-    await recordEvent('Vanta migration', client.name);
+    await recordEvent(name + ' migration', client.name);
   }
-  rerenderVanta();
+  rerenderGrc(id);
 }
 
-function vantaCounts(title, data) {
+function grcCounts(title, data) {
   const rows = Object.entries(data.counts || {});
-  const label = (k) => ({ ...VANTA_OBJECTS, files: 'Files', status: 'Control status' })[k] || k;
+  const label = (k) => ({ ...GRC_OBJECTS, files: 'Files', status: 'Control status' })[k] || k;
   return h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'),
     h('div', {},
       h('strong', { text: title }),
@@ -2242,99 +2290,108 @@ function vantaCounts(title, data) {
       (data.errors || []).length > 10 ? h('p', { class: 'muted small', text: '…and ' + (data.errors.length - 10) + ' more. See Results.' }) : ''));
 }
 
-function renderVantaSource(source) {
-  const v = vantaState();
-  if (!v.status) queueMicrotask(vantaInit);
-  const connected = !!v.status?.connected;
-  const stepNames = ['Connect Vanta', 'Choose what to migrate', 'Check and preview', 'Migrate to ControlMap'];
-  const current = !connected ? 0 : !v.preflight ? 1 : !v.dryRun ? 2 : 3;
+function renderGrcSource(source) {
+  const id = source.id;
+  const cfg = GRC_SOURCES[id];
+  const g = grcState(id);
+  if (!g.status) queueMicrotask(() => grcInit(id));
+  const connected = !!g.status?.connected;
+  const stepNames = ['Connect ' + source.name, 'Choose what to migrate', 'Check and preview', 'Migrate to ControlMap'];
+  const current = !connected ? 0 : !g.preflight ? 1 : !g.dryRun ? 2 : 3;
 
-  const region = h('select', { class: 'input', 'aria-label': 'Vanta region', disabled: connected || v.busy });
-  region.appendChild(h('option', { value: 'us', text: 'US, EU or AU (api.vanta.com)' }));
-  region.appendChild(h('option', { value: 'gov', text: 'Vanta for Government (api.vanta-gov.com)' }));
-  region.value = v.region;
-  region.addEventListener('change', () => { v.region = region.value; });
+  const region = h('select', { class: 'input', 'aria-label': source.name + ' region', disabled: connected || g.busy });
+  for (const [value, text] of cfg.regions) region.appendChild(h('option', { value, text }));
+  region.value = g.region;
+  region.addEventListener('change', () => { g.region = region.value; });
 
   const connectCard = h('section', { class: 'card' },
-    h('h2', { class: 'card-title', text: connected ? 'Vanta connected' : 'Connect Vanta' }),
+    h('h2', { class: 'card-title', text: connected ? source.name + ' connected' : 'Connect ' + source.name }),
     connected
       ? h('div', {},
-        h('p', { class: 'muted', text: (v.status.frameworks ?? '?') + ' framework(s) available. The connection lasts for this browser session only.' }),
-        h('button', { class: 'link-btn', type: 'button', onclick: vantaDisconnect }, 'Disconnect Vanta'))
+        h('p', { class: 'muted', text: cfg.connectedText(g.status) }),
+        h('button', { class: 'link-btn', type: 'button', onclick: () => grcDisconnect(id) }, 'Disconnect ' + source.name))
       : h('div', {},
-        h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 10px' },
-          h('li', { text: 'In Vanta, open Settings → Developer Console (needs a Vanta admin).' }),
-          h('li', { text: 'Create an application for this migration only, with the read-only scope vanta-api.all:read.' }),
-          h('li', { text: 'Paste its client ID and secret below. Delete the application in Vanta when the migration is done.' })),
+        h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 10px' }, ...cfg.steps.map((s) => h('li', { text: s }))),
         h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Region' }), region),
-        h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'vantaClientId', text: 'Client ID' }),
-          h('input', { id: 'vantaClientId', class: 'input', type: 'text', autocomplete: 'off', spellcheck: 'false', value: v.clientId })),
-        h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'vantaClientSecret', text: 'Client secret' }),
-          h('input', { id: 'vantaClientSecret', class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false' }),
-          h('span', { class: 'field-help', text: 'Kept in memory for this browser session only, never saved to disk. Vanta allows one active login per application, so don’t reuse an app another tool depends on.' })),
-        h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: v.busy || !isConnected(), onclick: vantaConnect }, v.busy ? 'Connecting…' : 'Connect Vanta')));
+        ...cfg.fields.map(([key, label, kind], i) => h('div', { class: 'field' },
+          h('label', { class: 'field-label', for: 'grc-' + id + '-' + key, text: label }),
+          h('input', { id: 'grc-' + id + '-' + key, class: 'input', type: kind, autocomplete: 'off', spellcheck: 'false', value: kind === 'password' ? '' : g.form[key] || '' }),
+          i === cfg.fields.length - 1 ? h('span', { class: 'field-help', text: cfg.secretHelp }) : '')),
+        h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: g.busy || !isConnected(), onclick: () => grcConnect(id) }, g.busy ? 'Connecting…' : 'Connect ' + source.name)));
 
   const chooseCard = connected ? (() => {
+    const reset = () => { g.preflight = null; g.dryRun = null; g.result = null; };
     const client = h('select', { class: 'input', 'aria-label': 'ControlMap client' });
-    client.appendChild(h('option', { value: '', text: v.cmClients ? 'Select a ControlMap client…' : 'Loading clients…' }));
-    for (const c of v.cmClients || []) client.appendChild(h('option', { value: c.id, text: c.name }));
-    client.value = v.cmClientId;
-    client.addEventListener('change', () => { v.cmClientId = client.value; v.preflight = null; v.dryRun = null; v.result = null; vantaLoadLookups(); });
+    client.appendChild(h('option', { value: '', text: g.cmClients ? 'Select a ControlMap client…' : 'Loading clients…' }));
+    for (const c of g.cmClients || []) client.appendChild(h('option', { value: c.id, text: c.name }));
+    client.value = g.cmClientId;
+    client.addEventListener('change', () => { g.cmClientId = client.value; reset(); grcLoadLookups(id); });
+
+    let workspace = '';
+    if (cfg.workspaces) {
+      const ws = h('select', { class: 'input', 'aria-label': source.name + ' workspace' });
+      for (const w of g.workspaces || []) ws.appendChild(h('option', { value: String(w.id), text: w.name + (w.primary ? ' (primary)' : '') }));
+      ws.value = g.workspaceId;
+      ws.addEventListener('change', async () => { g.workspaceId = ws.value; g.frameworks = null; reset(); rerenderGrc(id); await grcLoadBasics(id); rerenderGrc(id); });
+      workspace = h('div', { class: 'field' }, h('label', { class: 'field-label', text: source.name + ' workspace' }), ws,
+        h('span', { class: 'field-help', text: 'Frameworks, controls and evidence come from this workspace. Policies, risks and vendors are account-wide.' }));
+    }
 
     const pick = (label, key, options) => {
       const s = h('select', { class: 'input', 'aria-label': label });
-      if (!options.length) s.appendChild(h('option', { value: '', text: v.lookups ? 'None in this client' : 'Choose a client first' }));
+      if (!options.length) s.appendChild(h('option', { value: '', text: g.lookups ? 'None in this client' : 'Choose a client first' }));
       for (const o of options) s.appendChild(h('option', { value: o, text: o }));
-      s.value = v[key];
-      s.addEventListener('change', () => { v[key] = s.value; v.dryRun = null; });
+      s.value = g[key];
+      s.addEventListener('change', () => { g[key] = s.value; g.dryRun = null; });
       return h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), s);
     };
-    const check = (label, key, help) => {
+    const check = ([label, help], key) => {
       const box = h('input', { type: 'checkbox' });
-      box.checked = !!v[key];
-      box.addEventListener('change', () => { v[key] = box.checked; v.preflight = null; v.dryRun = null; rerenderVanta(); });
+      box.checked = !!g[key];
+      box.addEventListener('change', () => { g[key] = box.checked; reset(); rerenderGrc(id); });
       return h('div', { class: 'field' }, h('label', { class: 'toggle-chip' }, box, label), help ? h('span', { class: 'field-help', text: help }) : '');
     };
     return h('section', { class: 'card' },
       h('h2', { class: 'card-title', text: 'Choose what to migrate' }),
       h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Into ControlMap client' }), client),
-      h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Vanta frameworks' }),
-        h('div', { class: 'type-grid' }, ...(v.frameworks || []).map((f) => {
-          const box = h('input', { type: 'checkbox' });
-          box.checked = v.frameworkIds.has(f.id);
-          box.addEventListener('change', () => { box.checked ? v.frameworkIds.add(f.id) : v.frameworkIds.delete(f.id); v.preflight = null; v.dryRun = null; });
-          return h('label', { class: 'toggle-chip' }, box, f.name);
-        })),
+      workspace,
+      h('div', { class: 'field' }, h('span', { class: 'field-label', text: source.name + ' frameworks' }),
+        g.frameworks
+          ? h('div', { class: 'type-grid' }, ...g.frameworks.map((f) => {
+            const box = h('input', { type: 'checkbox' });
+            box.checked = g.frameworkIds.has(String(f.id));
+            box.addEventListener('change', () => { box.checked ? g.frameworkIds.add(String(f.id)) : g.frameworkIds.delete(String(f.id)); reset(); });
+            return h('label', { class: 'toggle-chip' }, box, f.name);
+          }))
+          : h('p', { class: 'muted small', text: 'Loading frameworks…' }),
         h('span', { class: 'field-help', text: 'Controls are linked to the matching ControlMap framework’s requirements. Frameworks must already be enabled on the ControlMap client.' })),
       h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Records' }),
-        h('div', { class: 'type-grid' }, ...Object.entries(VANTA_OBJECTS).map(([k, label]) => {
+        h('div', { class: 'type-grid' }, ...Object.entries(GRC_OBJECTS).map(([k, label]) => {
           const box = h('input', { type: 'checkbox' });
-          box.checked = v.objects.has(k);
-          box.addEventListener('change', () => { box.checked ? v.objects.add(k) : v.objects.delete(k); v.dryRun = null; });
+          box.checked = g.objects.has(k);
+          box.addEventListener('change', () => { box.checked ? g.objects.add(k) : g.objects.delete(k); g.dryRun = null; });
           return h('label', { class: 'toggle-chip' }, box, label);
         }))),
-      check('Include Vanta’s standard controls', 'includeLibrary', 'Off: only your custom controls. On: also the Vanta library controls in the chosen frameworks. Controls that already exist in ControlMap with the same code or name are matched, not duplicated.'),
-      pick('Control set for new controls', 'controlSet', v.lookups?.controlSets || []),
-      pick('Control family for new controls', 'controlFamily', v.lookups?.controlFamilies || []),
-      check('Estimate control status from Vanta results', 'deriveStatus', 'Vanta’s API has no control status. When on, a control whose tests and documents are all OK is set to Implemented, partly OK to Partially Implemented. Off: status is left for you to set.'),
+      check(cfg.library, 'includeLibrary'),
+      pick('Control set for new controls', 'controlSet', g.lookups?.controlSets || []),
+      pick('Control family for new controls', 'controlFamily', g.lookups?.controlFamilies || []),
+      check(cfg.status, 'deriveStatus'),
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn btn-secondary', type: 'button', disabled: v.busy || !v.cmClientId, onclick: vantaPreflight }, v.busy && !v.preflight ? 'Checking…' : 'Check readiness'),
-        h('button', { class: 'btn btn-secondary', type: 'button', disabled: v.busy || !v.preflight, onclick: () => vantaRun(true) }, 'Dry run'),
-        h('button', { class: 'btn btn-primary', type: 'button', disabled: v.busy || !v.dryRun, onclick: () => vantaRun(false) }, 'Migrate')));
+        h('button', { class: 'btn btn-secondary', type: 'button', disabled: g.busy || !g.cmClientId, onclick: () => grcPreflight(id) }, g.busy && !g.preflight ? 'Checking…' : 'Check readiness'),
+        h('button', { class: 'btn btn-secondary', type: 'button', disabled: g.busy || !g.preflight, onclick: () => grcRun(id, true) }, 'Dry run'),
+        h('button', { class: 'btn btn-primary', type: 'button', disabled: g.busy || !g.dryRun, onclick: () => grcRun(id, false) }, 'Migrate')));
   })() : '';
 
-  const p = v.preflight;
+  const p = g.preflight;
   const preflightBox = p ? h('div', { class: 'callout callout-info', style: 'display:block' }, icon('alert'),
     h('div', {},
-      h('strong', { text: 'In Vanta' }),
-      h('p', { class: 'muted small', text: Object.entries(p.counts).map(([k, n]) => n + ' ' + (VANTA_OBJECTS[k] || k).toLowerCase()).join(' · ') }),
+      h('strong', { text: 'In ' + source.name }),
+      h('p', { class: 'muted small', text: Object.entries(p.counts).map(([k, n]) => n + ' ' + (GRC_OBJECTS[k] || k).toLowerCase()).join(' · ') }),
       ...(p.frameworks || []).map((f) => h('p', { class: 'muted small', text: f.name + ': ' + (f.cmName ? 'matched to ' + f.cmName + ' · ' + f.requirementsMatched + ' of ' + f.requirements + ' requirements matched' : 'not enabled on this ControlMap client, so controls are created without framework links') })),
       p.controls ? h('p', { class: 'muted small', text: 'Controls: ' + p.controls.match + ' already in ControlMap (matched) · ' + p.controls.create + ' to create' }) : '',
       ...(p.notes || []).map((n) => h('p', { class: 'muted small', text: n })))) : '';
 
-  const notice = h('div', { class: 'callout callout-info' }, icon('alert'), h('div', {},
-    h('strong', { text: 'In progress. ' }),
-    'Built from Vanta’s API documentation and not yet run against a live Vanta account. Use Dry run first and check the results in ControlMap.'));
+  const notice = h('div', { class: 'callout callout-info' }, icon('alert'), h('div', {}, h('strong', { text: 'In progress. ' }), cfg.untested));
 
   $('sourceDetail').replaceChildren(
     ...detailHeader(source),
@@ -2343,10 +2400,10 @@ function renderVantaSource(source) {
     connectCard,
     chooseCard,
     preflightBox,
-    v.dryRun ? vantaCounts('Dry run: nothing was written', v.dryRun) : '',
-    v.result ? vantaCounts('Migration complete', v.result) : '',
-    v.busy && v.phase ? h('p', { class: 'muted small', 'aria-live': 'polite', text: v.phase }) : '',
-    v.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: v.error })) : '',
+    g.dryRun ? grcCounts('Dry run: nothing was written', g.dryRun) : '',
+    g.result ? grcCounts('Migration complete', g.result) : '',
+    g.busy && g.phase ? h('p', { class: 'muted small', 'aria-live': 'polite', text: g.phase }) : '',
+    g.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: g.error })) : '',
     notice,
   );
 }

@@ -468,6 +468,25 @@ async function vantaStep(payload) {
   return { counts, notes, errors };
 }
 
+/**
+ * Attach a file to a ControlMap evidence request (shared with drata.js). Up to 10 MB goes as a
+ * multipart upload; larger files use ControlMap's signed upload link.
+ */
+async function cmUploadEvidenceFile(base, requestId, blob, fileName) {
+  if (!requestId) throw new Error('the evidence has no request to attach files to');
+  if (blob.size <= 10 * 1024 * 1024) {
+    const form = new FormData();
+    form.append('file', blob, fileName);
+    await tenantRaw('dest', base + '/evidence-requests/' + requestId + '/documents', { method: 'POST', body: form });
+    return;
+  }
+  const signed = await tenantFetch('dest', base + '/evidence-requests/' + requestId + '/documents/signed-url', { method: 'POST', body: [{ file_name: fileName, file_size_bytes: blob.size }] });
+  const target = signed?.documents?.[0];
+  if (!target?.signed_url) throw new Error('ControlMap returned no upload link');
+  const put = await fetch(target.signed_url, { method: target.method || 'PUT', body: blob, headers: blob.type ? { 'Content-Type': blob.type } : {} });
+  if (!put.ok) throw new Error('large-file upload -> ' + put.status);
+}
+
 /** Download each current upload of a Vanta document and attach it to the ControlMap evidence request. */
 async function vantaCopyFiles(doc, entry, ctx, { record, ledger, bump, notes, errors }) {
   const uploads = (await vantaList('/documents/' + encodeURIComponent(doc.id) + '/uploads').catch(() => [])).filter((u) => !u.deletionDate);
@@ -477,18 +496,7 @@ async function vantaCopyFiles(doc, entry, ctx, { record, ledger, bump, notes, er
     const fileName = u.fileName || ((u.title || doc.title || 'file') + (u.mimeType?.split('/')[1] ? '.' + u.mimeType.split('/')[1].split(/[+;]/)[0] : ''));
     try {
       const res = await vantaGet('/documents/' + encodeURIComponent(doc.id) + '/uploads/' + encodeURIComponent(u.id) + '/media', { raw: true });
-      const blob = await res.blob();
-      if (blob.size <= 10 * 1024 * 1024) {
-        const form = new FormData();
-        form.append('file', blob, fileName);
-        await tenantRaw('dest', ctx.base + '/evidence-requests/' + entry.requestId + '/documents', { method: 'POST', body: form });
-      } else {
-        const signed = await tenantFetch('dest', ctx.base + '/evidence-requests/' + entry.requestId + '/documents/signed-url', { method: 'POST', body: [{ file_name: fileName, file_size_bytes: blob.size }] });
-        const target = signed?.documents?.[0];
-        if (!target?.signed_url) throw new Error('ControlMap returned no upload link');
-        const put = await fetch(target.signed_url, { method: target.method || 'PUT', body: blob, headers: blob.type ? { 'Content-Type': blob.type } : {} });
-        if (!put.ok) throw new Error('large-file upload -> ' + put.status);
-      }
+      await cmUploadEvidenceFile(ctx.base, entry.requestId, await res.blob(), fileName);
       await record('files', key, entry.id);
       bump('files', 'created');
     } catch (error) { bump('files', 'failed'); errors.push('File "' + fileName + '" (' + doc.title + '): ' + error.message); }
