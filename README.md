@@ -313,6 +313,21 @@ Removes data you no longer want. Handy after a test migration.
 
 <br clear="right">
 
+### Send to Account Manager (PSA ticket → ScalePad CS task)
+
+Sets up a button in your PSA. A technician clicks **Send to Account Manager** on a ticket, writes a note and picks a role, and the ticket becomes a ScalePad CS task on the **matching client**, assigned to the person in that role on the client's account team. The client is matched by name every time (the ticket's PSA client → the ScalePad CS client with the same name), so each task lands on the right client; nothing is tied to one fixed client.
+
+**Halo PSA** (available). Everything runs inside Halo.
+
+1. In Halo, create an API application: **Configuration › Integrations › Halo API › View Applications › New**, authentication **Client ID and Secret (Services)**, an admin agent, permission **all**.
+2. In the utility, pick **Halo PSA**, enter your Halo address and the client ID and secret, and click **Connect Halo** (kept for this browser session only).
+3. Check **Readiness**: how many Halo clients match a ScalePad CS client by name, names that differ only in capitals or spacing (rename one side so they pair), what's already set up in Halo (reused, never duplicated), the roles for the dropdown (your ScalePad CS account-team roles, spelled exactly), and which ticket types and workflows get the button.
+4. **Preview**, then **Set up**. The utility creates the role field, adds it to the chosen ticket types, creates the button and allows it on the chosen workflows, adds the ScalePad API integration (with the key from Settings) and its three methods, the runbook, and the trigger that starts the runbook when the button is used. Ticket types and workflows are saved before they're changed.
+5. Test on one ticket, then check the runbook's **Log** in Halo and the client's **Tasks** in ScalePad CS. If the log shows a 401 at the client lookup, paste the ScalePad API key into the ScalePad API integration in Halo once.
+6. **Uninstall** removes everything the utility created, and takes the field and button back off the ticket types and workflows it changed.
+
+The ScalePad API key in Settings must belong to the ScalePad account that holds these clients. **Autotask** and **ConnectWise PSA** are coming next; they use a small Cloudflare Worker to relay the ticket to ScalePad.
+
 ### Template response types
 
 Adds a response type (for example **Needs attention**) to an assessment template that is already in use, without rebuilding it.

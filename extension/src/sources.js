@@ -136,6 +136,14 @@ window.SCALEPAD_UTILITIES = [
     status: 'ready',
   },
   {
+    id: 'psa-send-to-am',
+    product: 'scalepad-cs',
+    name: 'Send to Account Manager',
+    description: 'Set up a PSA ticket button that turns a ticket into a ScalePad CS task for the client’s account team.',
+    icon: 'external',
+    status: 'ready',
+  },
+  {
     id: 'controlmap-tenant',
     product: 'controlmap',
     name: 'Tenant migration',

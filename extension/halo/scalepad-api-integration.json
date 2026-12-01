@@ -1,0 +1,626 @@
+{
+  "id": null,
+  "guid": null,
+  "name": "ScalePad API",
+  "module_id": 0,
+  "authorizationtype": 1,
+  "granttype": 0,
+  "client_id": "x-api-key",
+  "username": "",
+  "tokenurl": "",
+  "headerprefix": "",
+  "algorithm": 0,
+  "headers_to_sign": [],
+  "bearername": "Bearer",
+  "bearerlocation": 0,
+  "resourcebaseurl": "https://api.scalepad.com",
+  "certificate_name": "",
+  "library_licence_name": "",
+  "major_version_number": 0,
+  "minor_version_number": 0,
+  "patch_version_number": 0,
+  "version_number": "0.0.0",
+  "note": "ScalePad public API. Used by the Send to Account Manager runbook (ScalePad Migration Utility template).",
+  "safe_instances": 0,
+  "jwt_token_method": 0,
+  "methods": [
+    {
+      "id": null,
+      "guid": "988662d0-57a5-4df0-a734-e48161465c45",
+      "integration_id": null,
+      "integration_name": null,
+      "integration_baseurl": "https://api.scalepad.com",
+      "name": "Get CS Client Account Team",
+      "full_name": null,
+      "resource": "https://api.scalepad.com",
+      "path": "/app/v1/clients/<<cs_match_id!>>",
+      "method": 0,
+      "authorizationtype": -1,
+      "requesttype": 0,
+      "responsetype": 0,
+      "log_retention_policy_days": 30,
+      "uri_params": [
+        {
+          "guid": "48b78e44-8f2f-48ea-9b55-d43d29d08bca",
+          "id": 77,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "4135c477-4a08-4d23-90d0-ab95918baf86",
+          "id": 78,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "1de11e2a-82b6-4b47-9cfd-0fd1545349fb",
+          "id": 79,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "ec8c975d-3a39-490f-b695-64ab3f286ec6",
+          "id": 80,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "cbe547e5-1451-4fb0-b136-c94f496e79bb",
+          "id": 81,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "ab7eb928-e4e7-4189-b05e-1309fa88c51c",
+          "id": 82,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "cbda93cf-87da-4e18-bf03-0d5b43d6f21b",
+          "id": 83,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "b648a5aa-7571-4e81-8d8c-2d48a270c8bc",
+          "id": 84,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "a2049fd3-76f1-4f57-8a85-262342571063",
+          "id": 85,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "ac99d8c9-d4ad-4324-88ba-22e8d147ccac",
+          "id": 86,
+          "method_id": 20,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        }
+      ],
+      "headers": [],
+      "body_mappings": [],
+      "output_variables": [
+        {
+          "guid": "76d67f43-eb09-4b48-99d0-e8cc9c52f717",
+          "id": 87,
+          "method_id": 20,
+          "type": 3,
+          "data_type": 2,
+          "key": "am_email",
+          "value": "response^client^account_team_members[role=<<cs_role!>>]^email",
+          "encrypted": false,
+          "value_mappings": [],
+          "extra_process": 0,
+          "step_id": 0,
+          "step_name": "",
+          "mapping_type": 0,
+          "positiontoadd": 1,
+          "rule_id": 0
+        },
+        {
+          "guid": "ba82cf4e-58f1-4616-8140-97bcf659ce31",
+          "id": 88,
+          "method_id": 20,
+          "type": 3,
+          "data_type": 2,
+          "key": "am_name",
+          "value": "response^client^account_team_members[role=<<cs_role!>>]^first_name",
+          "encrypted": false,
+          "value_mappings": [],
+          "extra_process": 0,
+          "step_id": 0,
+          "step_name": "",
+          "mapping_type": 0,
+          "positiontoadd": 1,
+          "rule_id": 0
+        }
+      ],
+      "access_control": [
+        {
+          "id": 1130,
+          "entity": "customintegrations",
+          "entity_id": 8,
+          "type": 0,
+          "agent_id": 3,
+          "user_id": 0,
+          "role_id": 0,
+          "team_id": 0,
+          "department_id": 0,
+          "organisation_id": 0,
+          "level": 3,
+          "entity_text_id": ""
+        }
+      ],
+      "access_control_level": 3
+    },
+    {
+      "id": null,
+      "guid": "ab7f0f01-2dc7-4f70-9213-403243407957",
+      "integration_id": null,
+      "integration_name": null,
+      "integration_baseurl": "https://api.scalepad.com",
+      "name": "Create CS Task for Account Manager",
+      "full_name": null,
+      "resource": "https://api.scalepad.com",
+      "path": "/app/v1/tasks",
+      "method": 1,
+      "authorizationtype": -1,
+      "requesttype": 1,
+      "responsetype": 0,
+      "requestbody": "{\"client_key\": {\"id\": <<cs_match_id>>}, \"title\": <<am_title>>, \"description_json\": \"{\\\"type\\\":\\\"doc\\\",\\\"content\\\":[{\\\"type\\\":\\\"paragraph\\\",\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"marks\\\":[{\\\"type\\\":\\\"bold\\\"}],\\\"text\\\":\\\"Note from technician\\\"}]},{\\\"type\\\":\\\"paragraph\\\",\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"<<note_esc!>>\\\"}]},{\\\"type\\\":\\\"paragraph\\\",\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"marks\\\":[{\\\"type\\\":\\\"bold\\\"}],\\\"text\\\":\\\"Halo ticket\\\"}]},{\\\"type\\\":\\\"paragraph\\\",\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"#<<ticket^id>> - <<summary_esc!>>\\\"}]},{\\\"type\\\":\\\"paragraph\\\",\\\"content\\\":[{\\\"type\\\":\\\"text\\\",\\\"text\\\":\\\"<<halo_link!>>\\\"}]}]}\", \"assigned_user_ids\": [{\"email\": <<am_email>>}]}",
+      "log_retention_policy_days": 30,
+      "uri_params": [
+        {
+          "guid": "f8f3178d-fff8-492d-b860-c6952d6e1f36",
+          "id": 89,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "37d5b434-d8c7-4e54-a595-b80ed27975b3",
+          "id": 90,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "76655e5e-e772-4da9-a143-c112be3bf087",
+          "id": 91,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "1a0ac390-cd30-4cd4-948d-fa36b3e1729b",
+          "id": 92,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "56ead73c-9a91-4b4f-891a-c5436ff8b0ee",
+          "id": 93,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "cddc63e1-d15f-4a9d-bc2d-683dc2326138",
+          "id": 94,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "69cd6cb3-e4b7-4866-a2e5-8f000b050d99",
+          "id": 95,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "9f2156c1-4ea1-43ac-9ba2-20ff13532a64",
+          "id": 96,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "c3431a95-4e62-4d25-b179-59b4d7a83eb7",
+          "id": 97,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "583fb6e5-845b-423d-9823-babb1c3903a9",
+          "id": 98,
+          "method_id": 21,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        }
+      ],
+      "headers": [],
+      "body_mappings": [
+        {
+          "guid": "3e8ff6ed-abdd-4018-a197-ede5f14b16b5",
+          "id": 99,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "2aa02cd4-a195-4fbd-93b8-0840a1fa96bb",
+          "id": 100,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "58f72e0e-110c-4b85-bbe7-cd555a96a8d9",
+          "id": 101,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "dc91d706-e774-434f-8f58-c66f34917281",
+          "id": 102,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "83f35dd0-54dd-40fd-bb5d-26d29c4b14c3",
+          "id": 103,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "f0f346e6-64d6-40bc-832b-8dc3a54ba9c3",
+          "id": 104,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "171f2477-33bc-499d-b80e-1204d9060272",
+          "id": 105,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "1b8aebcf-dfcb-46cd-bd7c-4924fac8487e",
+          "id": 106,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "f54a6875-8bae-4df7-ba76-a9c1e3da841e",
+          "id": 107,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "44a01581-46bc-4258-89a2-60096780f52e",
+          "id": 108,
+          "method_id": 21,
+          "type": 2,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        }
+      ],
+      "output_variables": [
+        {
+          "guid": "c43ae6a4-6922-448e-b15e-82a6df83c8af",
+          "id": 109,
+          "method_id": 21,
+          "type": 3,
+          "data_type": 2,
+          "key": "cs_task_id",
+          "value": "response^id",
+          "encrypted": false,
+          "value_mappings": [],
+          "extra_process": 0,
+          "step_id": 0,
+          "step_name": "",
+          "mapping_type": 0,
+          "positiontoadd": 1,
+          "rule_id": 0
+        }
+      ],
+      "access_control": [
+        {
+          "id": 1130,
+          "entity": "customintegrations",
+          "entity_id": 8,
+          "type": 0,
+          "agent_id": 3,
+          "user_id": 0,
+          "role_id": 0,
+          "team_id": 0,
+          "department_id": 0,
+          "organisation_id": 0,
+          "level": 3,
+          "entity_text_id": ""
+        }
+      ],
+      "access_control_level": 3
+    },
+    {
+      "id": null,
+      "guid": "b8c75524-8fb7-4675-a701-c8f92bb9758b",
+      "integration_id": null,
+      "integration_name": null,
+      "integration_baseurl": "https://api.scalepad.com",
+      "name": "Find CS Client by Halo Name",
+      "full_name": null,
+      "resource": "https://api.scalepad.com",
+      "path": "/app/v1/clients/lookup",
+      "method": 0,
+      "authorizationtype": -1,
+      "requesttype": 0,
+      "responsetype": 0,
+      "log_retention_policy_days": 30,
+      "uri_params": [
+        {
+          "guid": "048d1d76-0d6e-4b92-95e0-b851ad0d1ab8",
+          "id": 119,
+          "method_id": 22,
+          "type": 0,
+          "key": "search",
+          "value": "<<halo_client!>>",
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "bac1e21e-0b1c-4b6f-a3e6-94a11968ffd0",
+          "id": 120,
+          "method_id": 22,
+          "type": 0,
+          "key": "page_size",
+          "value": "50",
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "93e87be9-0ced-48f2-9aad-da3df5d0c575",
+          "id": 121,
+          "method_id": 22,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "1dca2dcd-a127-4526-809c-3ba78371eea2",
+          "id": 122,
+          "method_id": 22,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "7ca1dca2-2ebe-442e-831c-a0efa1577d69",
+          "id": 123,
+          "method_id": 22,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "622bfe86-3aac-4c72-b718-5390a5560ac6",
+          "id": 124,
+          "method_id": 22,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "787cd9ee-02f3-4dad-b4ce-6d0c25fda88a",
+          "id": 125,
+          "method_id": 22,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "b8c64aeb-ac25-4ef6-991f-d13ba84e9e49",
+          "id": 126,
+          "method_id": 22,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "f7a5e2bd-110d-4912-8540-c88755b53df6",
+          "id": 127,
+          "method_id": 22,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        },
+        {
+          "guid": "97f39a06-50d7-4f39-a8a9-92e38d7ff00f",
+          "id": 128,
+          "method_id": 22,
+          "type": 0,
+          "encrypted": false,
+          "step_id": 0,
+          "step_name": "",
+          "rule_id": 0
+        }
+      ],
+      "headers": [],
+      "body_mappings": [],
+      "output_variables": [
+        {
+          "guid": "6b8955c4-3501-4eb3-85e1-dd72d96af244",
+          "id": 129,
+          "method_id": 22,
+          "type": 3,
+          "data_type": 2,
+          "key": "cs_match_id",
+          "value": "response^data[label=<<halo_client!>>]^id",
+          "encrypted": false,
+          "value_mappings": [],
+          "extra_process": 0,
+          "step_id": 0,
+          "step_name": "",
+          "mapping_type": 0,
+          "positiontoadd": 1,
+          "rule_id": 0
+        }
+      ],
+      "access_control": [
+        {
+          "id": 1130,
+          "entity": "customintegrations",
+          "entity_id": 8,
+          "type": 0,
+          "agent_id": 3,
+          "user_id": 0,
+          "role_id": 0,
+          "team_id": 0,
+          "department_id": 0,
+          "organisation_id": 0,
+          "level": 3,
+          "entity_text_id": ""
+        }
+      ],
+      "access_control_level": 3
+    }
+  ],
+  "api_access_type": 0,
+  "lookup_service_cert_name": "",
+  "access_control": null,
+  "access_control_level": 3,
+  "connection_type": 0,
+  "application_id": "",
+  "integration_instance_name": ""
+}

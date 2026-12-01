@@ -1,4 +1,4 @@
-importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js');
+importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js');
 
 const API_BASE = 'https://api.scalepad.com';
 const LMX_REQUEST_TIMEOUT_MS = 30000;
@@ -2250,6 +2250,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await listAccountItems(message.types || Object.keys(TEMPLATE_TYPES)) });
         case 'CLEANUP_DELETE_ACCOUNT_ITEMS':
           return sendResponse({ ok: true, data: await deleteAccountItems(message.items || []) });
+        case 'HALO_SETUP_STATUS':
+          return sendResponse({ ok: true, data: await self.HaloSetup.haloStatus() });
+        case 'HALO_SETUP_CONNECT':
+          return sendResponse({ ok: true, data: await self.HaloSetup.haloConnect(message.payload || {}) });
+        case 'HALO_SETUP_DISCONNECT':
+          return sendResponse({ ok: true, data: await self.HaloSetup.haloDisconnect() });
+        case 'HALO_SETUP_SCAN':
+          return sendResponse({ ok: true, data: await self.HaloSetup.haloScan() });
+        case 'HALO_SETUP_RUN':
+          return sendResponse({ ok: true, data: await self.HaloSetup.haloSetup(message.payload || {}) });
+        case 'HALO_SETUP_UNINSTALL':
+          return sendResponse({ ok: true, data: await self.HaloSetup.haloUninstall() });
         case 'DRATA_STATUS':
           return sendResponse({ ok: true, data: await self.Drata.drataStatus() });
         case 'DRATA_CONNECT':

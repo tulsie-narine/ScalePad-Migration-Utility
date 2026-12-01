@@ -662,7 +662,199 @@ const UTILITY_RENDERERS = {
   'tenant-migration': renderTenantMigration,
   'template-responses': renderTemplateResponses,
   'controlmap-tenant': renderControlMapTenant,
+  'psa-send-to-am': renderPsaSendToAm,
 };
+
+// ----- Send to Account Manager (PSA ticket → ScalePad CS task) -----
+// Sets up, in the customer's PSA, a ticket button that hands a ticket to the client's account team
+// as a ScalePad CS task. Halo is built; Autotask and ConnectWise follow (they need a Cloudflare Worker).
+
+const PSA_OPTIONS = [
+  { id: 'halo', name: 'Halo PSA', badge: 'HA', status: 'ready', how: 'Runs entirely inside Halo: a ticket button, an integration and a runbook.' },
+  { id: 'autotask', name: 'Autotask PSA', badge: 'AT', status: 'planned', how: 'Ticket fields and a webhook, relayed to ScalePad by a small Cloudflare Worker.' },
+  { id: 'connectwise', name: 'ConnectWise PSA', badge: 'CW', status: 'planned', how: 'Ticket custom fields and a callback, relayed to ScalePad by a small Cloudflare Worker.' },
+];
+
+function psaState() {
+  if (!state.psaAm) {
+    state.psaAm = { psa: null, status: null, loading: false, busy: false, error: null, url: '', clientId: '', scan: null, roles: null, types: null, workflows: null, plan: null, result: null, removed: null };
+  }
+  return state.psaAm;
+}
+const rerenderPsa = () => { if (state.view === 'utility' && state.utilityId === 'psa-send-to-am') renderUtility(); };
+
+async function psaHaloInit() {
+  const p = psaState();
+  if (p.status || p.loading) return;
+  p.loading = true;
+  const res = await send({ type: 'HALO_SETUP_STATUS' });
+  p.loading = false;
+  p.status = res.ok ? res.data : { connected: false };
+  rerenderPsa();
+  if (p.status.connected) psaHaloScan();
+}
+
+async function psaHaloConnect() {
+  const p = psaState();
+  const url = ($('psaHaloUrl')?.value || '').trim();
+  const clientId = ($('psaHaloId')?.value || '').trim();
+  const clientSecret = ($('psaHaloSecret')?.value || '').trim();
+  if (!url || !clientId || !clientSecret) { p.error = 'Fill in the Halo address, client ID and client secret.'; return rerenderPsa(); }
+  let host;
+  try { host = new URL(/^https?:\/\//i.test(url) ? url : 'https://' + url).hostname; } catch (_e) { p.error = 'That Halo address is not valid.'; return rerenderPsa(); }
+  if (!/\.halopsa\.com$/i.test(host)) { p.error = 'Use your Halo cloud address, for example https://yourcompany.halopsa.com.'; return rerenderPsa(); }
+  const granted = await chrome.permissions.request({ origins: ['https://' + host + '/*'] }).catch(() => false);
+  if (!granted) { p.error = 'Chrome access to ' + host + ' is needed to set up Halo.'; return rerenderPsa(); }
+  p.busy = true; p.error = null; p.url = url; p.clientId = clientId; rerenderPsa();
+  const res = await send({ type: 'HALO_SETUP_CONNECT', payload: { url, clientId, clientSecret } });
+  p.busy = false;
+  if (!res.ok) { p.error = res.error; return rerenderPsa(); }
+  p.status = res.data;
+  await recordEvent('Connected Halo for Send to Account Manager', res.data.base);
+  rerenderPsa();
+  psaHaloScan();
+}
+
+async function psaHaloScan() {
+  const p = psaState();
+  p.busy = true; p.error = null; p.plan = null; p.phase = 'Reading Halo and ScalePad CS…'; rerenderPsa();
+  const res = await send({ type: 'HALO_SETUP_SCAN' });
+  p.busy = false; p.phase = '';
+  if (!res.ok) { p.error = res.error; return rerenderPsa(); }
+  const s = res.data;
+  p.scan = s;
+  // Defaults: every ScalePad CS role; ticket types that already carry the field (or Incident); their workflows.
+  p.roles = new Set(s.existing.field?.values?.length ? s.roles.filter((r) => s.existing.field.values.includes(r)).concat(s.roles.filter((r) => !s.existing.field.values.includes(r))) : s.roles);
+  const preset = s.ticketTypes.filter((t) => t.hasField);
+  p.types = new Set((preset.length ? preset : s.ticketTypes.filter((t) => /^incident$/i.test(t.name))).map((t) => t.id));
+  p.workflows = new Set(s.ticketTypes.filter((t) => p.types.has(t.id) && t.workflowId).map((t) => t.workflowId));
+  rerenderPsa();
+}
+
+async function psaHaloRun(dryRun) {
+  const p = psaState();
+  const payload = { ticketTypeIds: [...p.types], workflowIds: [...p.workflows], roles: [...p.roles], dryRun };
+  if (!dryRun && !confirm('Set up the Send to Account Manager button in ' + p.scan.base + '?\n\nThis changes Halo configuration: a ticket field, ' + payload.ticketTypeIds.length + ' ticket type(s), a ticket action, ' + payload.workflowIds.length + ' workflow(s), a custom integration and a runbook. Ticket types and workflows are saved first, and Uninstall removes what this creates.')) return;
+  p.busy = true; p.error = null; p.phase = dryRun ? 'Working out the changes…' : 'Setting up Halo…'; rerenderPsa();
+  const res = await send({ type: 'HALO_SETUP_RUN', payload });
+  p.busy = false; p.phase = '';
+  if (!res.ok) { p.error = res.error; return rerenderPsa(); }
+  if (dryRun) p.plan = res.data; else {
+    p.result = res.data; p.plan = null;
+    await recordEvent('Set up Send to Account Manager in Halo', p.scan.base);
+    await psaHaloScan();
+  }
+  rerenderPsa();
+}
+
+async function psaHaloUninstall() {
+  const p = psaState();
+  if (!confirm('Remove the Send to Account Manager setup this utility created in ' + p.scan.base + '?\n\nThe trigger, runbook, integration, button and role field it created are deleted, and the field and button are taken off the ticket types and workflows it changed. Tasks already created in ScalePad CS stay.')) return;
+  p.busy = true; p.error = null; p.phase = 'Removing…'; rerenderPsa();
+  const res = await send({ type: 'HALO_SETUP_UNINSTALL' });
+  p.busy = false; p.phase = '';
+  if (!res.ok) { p.error = res.error; return rerenderPsa(); }
+  p.removed = res.data; p.result = null;
+  await psaHaloScan();
+}
+
+function renderPsaSendToAm() {
+  const p = psaState();
+  const picker = h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Which PSA?' }),
+    h('p', { class: 'muted', text: 'A technician clicks a button on a ticket, writes a note and picks a role. The ticket becomes a ScalePad CS task on the matching client, assigned to the person in that role on the client’s account team.' }),
+    h('div', { class: 'client-list', style: 'margin-top:10px' }, ...PSA_OPTIONS.map((o) => h('button', {
+      class: 'source-card' + (p.psa === o.id ? ' is-detected' : ''), type: 'button', disabled: o.status !== 'ready',
+      onclick: () => { p.psa = o.id; rerenderPsa(); },
+    }, h('span', { class: 'logo', style: 'display:grid;place-items:center;font-weight:700;background:#0A1C2B;color:#fff;border-radius:10px;width:40px;height:40px', text: o.badge }),
+    h('span', {}, h('strong', { text: o.name }), h('small', { text: o.how })),
+    statusChip(o.status)))));
+  if (p.psa !== 'halo') return h('div', {}, picker);
+  if (!p.status) queueMicrotask(psaHaloInit);
+  const connected = !!p.status?.connected;
+
+  const connectCard = h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: connected ? 'Halo connected' : 'Connect Halo' }),
+    connected
+      ? h('div', {}, h('p', { class: 'muted', text: p.status.base + ' · connection kept for this browser session only.' }),
+        h('div', { class: 'btn-row' },
+          h('button', { class: 'btn btn-secondary btn-sm', type: 'button', disabled: p.busy, onclick: psaHaloScan }, 'Check again'),
+          h('button', { class: 'link-btn', type: 'button', onclick: async () => { await send({ type: 'HALO_SETUP_DISCONNECT' }); state.psaAm = null; rerenderPsa(); } }, 'Disconnect')))
+      : h('div', {},
+        h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 10px' },
+          h('li', { text: 'In Halo, open Configuration › Integrations › Halo API › View Applications › New.' }),
+          h('li', { text: 'Authentication: Client ID and Secret (Services). Agent to log in as: an admin agent. Permissions: all.' }),
+          h('li', { text: 'Save, copy the client ID and secret (shown once), and paste them below.' })),
+        h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'psaHaloUrl', text: 'Halo address' }),
+          h('input', { id: 'psaHaloUrl', class: 'input', type: 'url', placeholder: 'https://yourcompany.halopsa.com', value: p.url })),
+        h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'psaHaloId', text: 'Client ID' }),
+          h('input', { id: 'psaHaloId', class: 'input', type: 'text', autocomplete: 'off', spellcheck: 'false', value: p.clientId })),
+        h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'psaHaloSecret', text: 'Client secret' }),
+          h('input', { id: 'psaHaloSecret', class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false' }),
+          h('span', { class: 'field-help', text: 'Kept in memory for this browser session only. The ScalePad API key in Settings is what Halo will use to create tasks, so it must belong to the ScalePad account that holds these clients.' })),
+        h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: p.busy, onclick: psaHaloConnect }, p.busy ? 'Connecting…' : 'Connect Halo')));
+
+  const s = p.scan;
+  const chips = (items, set, label, onToggle) => h('div', { class: 'type-grid' }, ...items.map((it) => {
+    const box = h('input', { type: 'checkbox' });
+    box.checked = set.has(it.value);
+    box.addEventListener('change', () => { box.checked ? set.add(it.value) : set.delete(it.value); p.plan = null; if (onToggle) onToggle(it, box.checked); rerenderPsa(); });
+    return h('label', { class: 'toggle-chip', title: it.title || '' }, box, it.label);
+  }));
+  const readiness = connected && s ? h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Readiness' }),
+    h('p', { class: 'muted small', text: 'Each task is created on the ScalePad CS client whose name matches the ticket’s Halo client exactly. This check uses the same lookup the button will.' }),
+    h('p', {}, h('strong', { text: s.pairing.paired + ' of ' + (s.pairing.paired + s.pairing.nearMiss.length + s.pairing.unpaired.length) }), ' active Halo clients match a ScalePad CS client.'),
+    s.pairing.nearMiss.length ? h('div', { class: 'callout callout-warn', style: 'display:block' }, h('strong', { text: 'Differ only in capitals or spacing (won’t pair until renamed): ' }),
+      s.pairing.nearMiss.slice(0, 12).map((x) => x.halo + ' ↔ ' + x.scalepad).join(' · ')) : '',
+    s.pairing.unpaired.length ? h('details', { class: 'q-weights' }, h('summary', {}, s.pairing.unpaired.length + ' Halo client(s) with no ScalePad CS client of that name'),
+      h('p', { class: 'muted small', text: s.pairing.unpaired.join(' · ') })) : '',
+    h('p', { class: 'muted small', style: 'margin-top:8px', text: 'Already in Halo: ' + [
+      s.existing.field ? 'role field' : null, s.existing.action ? 'button' : null, s.existing.integration ? 'ScalePad API integration' : null, s.existing.runbook ? 'runbook' : null,
+    ].filter(Boolean).join(', ') + (s.existing.field || s.existing.action || s.existing.integration || s.existing.runbook ? '. These are reused, not duplicated.' : 'nothing yet.') }),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Roles in the dropdown' }),
+      chips(s.roles.map((r) => ({ value: r, label: r })), p.roles),
+      h('span', { class: 'field-help', text: 'Your ScalePad CS account-team roles, spelled exactly as ScalePad has them, so the runbook can find the person in each role.' })),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Ticket types that get the button' }),
+      chips(s.ticketTypes.map((t) => ({ value: t.id, label: t.name + (t.hasField ? ' ✓' : '') })), p.types, null, (it, on) => {
+        const t = s.ticketTypes.find((x) => x.id === it.value);
+        if (on && t?.workflowId) p.workflows.add(t.workflowId);
+      }),
+      h('span', { class: 'field-help', text: 'The role field is added to each of these. ✓ means it is already there.' })),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Workflows that allow the button' }),
+      chips(s.workflows.map((w) => ({ value: w.id, label: w.name })), p.workflows),
+      h('span', { class: 'field-help', text: 'Picked from the ticket types above. The button is allowed on each workflow’s start step.' })),
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn btn-secondary', type: 'button', disabled: p.busy || !p.types.size || !p.roles.size, onclick: () => psaHaloRun(true) }, 'Preview'),
+      h('button', { class: 'btn btn-primary', type: 'button', disabled: p.busy || !p.plan, onclick: () => psaHaloRun(false) }, 'Set up'),
+      s.existing.installedByUtility ? h('button', { class: 'btn btn-secondary', type: 'button', disabled: p.busy, onclick: psaHaloUninstall }, 'Uninstall') : '')) : '';
+
+  const planBox = (title, data) => h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'),
+    h('div', {}, h('strong', { text: title }),
+      h('ul', { class: 'run-warnings' }, ...data.plan.map((x) => h('li', { text: x.step + ': ' + x.what }))),
+      ...(data.notes || []).map((n) => h('p', { class: 'muted small', text: n }))));
+
+  const testCard = p.result ? h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Test it on one ticket' }),
+    h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 0' },
+      h('li', { text: 'Open a ticket for a client that exists in both Halo and ScalePad CS, on one of the ticket types you chose.' }),
+      h('li', { text: 'Click Send to Account Manager, write a short note, pick a role and save.' }),
+      h('li', { text: 'In Halo, open Configuration › Integrations › Custom Integrations › Integration Runbooks › ' + 'Send to Account Manager - ScalePad CS Task › Log. The run should end in Success.' }),
+      h('li', { text: 'In ScalePad CS, open that client’s Tasks: the task carries the note, the ticket number and a link back, assigned to the person in that role.' }),
+      h('li', { text: 'If the log shows 401 at the client lookup, paste the ScalePad API key into the ScalePad API integration in Halo (Value next to x-api-key).' }))) : '';
+
+  return h('div', {},
+    picker,
+    connectCard,
+    readiness,
+    p.plan ? planBox('Preview: nothing has been changed yet', p.plan) : '',
+    p.result ? planBox('Set up complete', p.result) : '',
+    testCard,
+    p.removed ? h('div', { class: 'callout callout-info', style: 'display:block' }, h('strong', { text: 'Removed' }),
+      h('ul', { class: 'run-warnings' }, ...p.removed.done.map((d) => h('li', { text: d })), ...p.removed.errors.map((e) => h('li', { text: e })))) : '',
+    p.busy && p.phase ? h('p', { class: 'muted small', 'aria-live': 'polite', text: p.phase }) : '',
+    p.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: p.error })) : '');
+}
 
 // ----- ControlMap tenant migration -----
 // Same two-key shape as the ScalePad CS tenant migration. What differs is that every ControlMap
