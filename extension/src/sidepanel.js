@@ -362,6 +362,7 @@ const ISSUE_AREAS = {
   controlmap: { label: 'ControlMap workstream sync', where: { view: 'utility', utilityId: 'controlmap-sync' } },
   tenant: { label: 'ScalePad CS tenant migration', where: { view: 'utility', utilityId: 'tenant-migration' } }, // qualified: ControlMap has one too
   cleanup: { label: 'Client clean up', where: { view: 'utility', utilityId: 'client-cleanup' } },
+  vanta: { label: 'Vanta → ControlMap', where: { view: 'source', sourceId: 'vanta' } },
 };
 const ISSUE_PLAIN = [
   [/^Not created:.*(firewall|403)/i, 'ScalePad CS refused some of this item’s text, so it was not created. Update the extension (newer versions leave the blocked line out) and create it again.'],
@@ -2084,7 +2085,270 @@ function renderSource() {
   const source = sourceById(state.sourceId);
   if (!source) return setView('home');
   if (ENGINES[source.id]) { useEngine(source.id); renderPropel(source); }
+  else if (source.id === 'vanta') renderVantaSource(source);
   else renderGenericSource(source);
+}
+
+// ----- Vanta → ControlMap -----
+// API-to-API: Vanta's Manage API (read-only app the user creates) into one ControlMap client.
+// The run goes one record type at a time so the panel can show progress, and every type is
+// recorded in a ledger so a re-run only fills gaps.
+
+const VANTA_OBJECTS = {
+  controls: 'Controls',
+  policies: 'Policies',
+  evidence: 'Evidence & files',
+  risks: 'Risks',
+  vendors: 'Vendors',
+};
+const VANTA_ORDER = ['controls', 'policies', 'evidence', 'risks', 'vendors'];
+
+function vantaState() {
+  if (!state.vanta) {
+    state.vanta = {
+      status: null, frameworks: null, cmClients: null, loading: false, busy: false, error: null,
+      region: 'us', clientId: '', cmClientId: '', frameworkIds: new Set(), objects: new Set(VANTA_ORDER),
+      includeLibrary: true, deriveStatus: false, controlSet: '', controlFamily: '', lookups: null,
+      preflight: null, dryRun: null, result: null, phase: '',
+    };
+  }
+  return state.vanta;
+}
+const rerenderVanta = () => { if (state.view === 'source' && state.sourceId === 'vanta') renderSource(); };
+
+async function vantaInit() {
+  const v = vantaState();
+  if (v.status || v.loading) return;
+  v.loading = true;
+  const res = await send({ type: 'VANTA_STATUS' });
+  v.loading = false;
+  v.status = res.ok ? res.data : { connected: false };
+  if (v.status.connected) await vantaLoadBasics();
+  rerenderVanta();
+}
+
+async function vantaConnect() {
+  const v = vantaState();
+  const clientId = $('vantaClientId')?.value.trim();
+  const clientSecret = $('vantaClientSecret')?.value.trim();
+  if (!clientId || !clientSecret) { v.error = 'Paste both the client ID and the client secret.'; return rerenderVanta(); }
+  // Host access to Vanta's API is requested here, from the click, as Chrome requires.
+  const origin = v.region === 'gov' ? 'https://api.vanta-gov.com/*' : 'https://api.vanta.com/*';
+  const granted = await chrome.permissions.request({ origins: [origin] }).catch(() => false);
+  if (!granted) { v.error = 'Chrome access to ' + origin.replace('/*', '') + ' is needed to read Vanta.'; return rerenderVanta(); }
+  v.busy = true; v.error = null; rerenderVanta();
+  const res = await send({ type: 'VANTA_CONNECT', payload: { clientId, clientSecret, region: v.region } });
+  v.busy = false;
+  if (!res.ok) { v.error = res.error; return rerenderVanta(); }
+  v.status = res.data;
+  v.clientId = clientId;
+  await vantaLoadBasics();
+  await recordEvent('Connected Vanta', res.data.frameworks + ' framework(s)');
+  rerenderVanta();
+}
+
+async function vantaDisconnect() {
+  await send({ type: 'VANTA_DISCONNECT' });
+  state.vanta = null;
+  rerenderVanta();
+}
+
+async function vantaLoadBasics() {
+  const v = vantaState();
+  const [fw, cm] = await Promise.all([send({ type: 'VANTA_FRAMEWORKS' }), send({ type: 'VANTA_CM_CLIENTS' })]);
+  if (fw.ok) { v.frameworks = fw.data; if (!v.frameworkIds.size) for (const f of fw.data) v.frameworkIds.add(f.id); } else v.error = fw.error;
+  if (cm.ok) v.cmClients = cm.data; else v.error = cm.error;
+}
+
+async function vantaLoadLookups() {
+  const v = vantaState();
+  v.lookups = null;
+  if (!v.cmClientId) return rerenderVanta();
+  const res = await send({ type: 'VANTA_CM_LOOKUPS', payload: { cmClientId: v.cmClientId } });
+  if (res.ok) {
+    v.lookups = res.data;
+    if (!v.lookups.controlSets.includes(v.controlSet)) v.controlSet = v.lookups.controlSets[0] || '';
+    if (!v.lookups.controlFamilies.includes(v.controlFamily)) v.controlFamily = v.lookups.controlFamilies[0] || '';
+  } else v.error = res.error;
+  rerenderVanta();
+}
+
+function vantaPayload(extra = {}) {
+  const v = vantaState();
+  return {
+    cmClientId: v.cmClientId, frameworkIds: [...v.frameworkIds], objects: VANTA_ORDER.filter((k) => v.objects.has(k)),
+    includeLibrary: v.includeLibrary, deriveStatus: v.deriveStatus, controlSet: v.controlSet, controlFamily: v.controlFamily, ...extra,
+  };
+}
+
+async function vantaPreflight() {
+  const v = vantaState();
+  v.busy = true; v.error = null; v.preflight = null; v.dryRun = null; v.result = null;
+  v.phase = 'Reading Vanta and ControlMap… Vanta allows about 50 requests a minute, so a large account takes a few minutes.';
+  rerenderVanta();
+  const res = await send({ type: 'VANTA_PREFLIGHT', payload: vantaPayload() });
+  v.busy = false; v.phase = '';
+  if (!res.ok) v.error = res.error; else v.preflight = res.data;
+  rerenderVanta();
+}
+
+async function vantaRun(dryRun) {
+  const v = vantaState();
+  const client = (v.cmClients || []).find((c) => c.id === v.cmClientId);
+  const types = VANTA_ORDER.filter((k) => v.objects.has(k));
+  if (!client || !types.length) return;
+  if (!dryRun && !confirm('Migrate ' + types.map((k) => VANTA_OBJECTS[k].toLowerCase()).join(', ') + ' from Vanta into the ControlMap client "' + client.name + '"?\n\n'
+    + 'This creates records in ControlMap. Records already migrated are skipped.')) return;
+  v.busy = true; v.error = null;
+  const out = { counts: {}, notes: [], errors: [] };
+  if (dryRun) v.dryRun = null; else v.result = null;
+  for (const type of types) {
+    v.phase = (dryRun ? 'Checking ' : 'Migrating ') + VANTA_OBJECTS[type].toLowerCase() + '…';
+    rerenderVanta();
+    const res = await send({ type: 'VANTA_MIGRATE_STEP', payload: vantaPayload({ type, dryRun: !!dryRun }) });
+    if (!res.ok) { out.errors.push(VANTA_OBJECTS[type] + ': ' + res.error); continue; }
+    Object.assign(out.counts, res.data.counts);
+    out.notes.push(...res.data.notes);
+    out.errors.push(...res.data.errors);
+  }
+  if (!dryRun && v.deriveStatus && v.objects.has('controls')) {
+    v.phase = 'Setting estimated control status…';
+    rerenderVanta();
+    const res = await send({ type: 'VANTA_MIGRATE_STEP', payload: vantaPayload({ type: 'status', dryRun: false }) });
+    if (res.ok) { Object.assign(out.counts, res.data.counts); out.notes.push(...res.data.notes); out.errors.push(...res.data.errors); } else out.errors.push('Status: ' + res.error);
+  }
+  v.busy = false; v.phase = '';
+  if (dryRun) v.dryRun = out; else {
+    v.result = out;
+    setItemIssues('vanta', 'Vanta → ' + client.name, [...out.errors.map((e) => ({ severity: 'error', detail: e })), ...out.notes.map((n) => ({ severity: 'warning', detail: n }))]);
+    await saveIssues();
+    await recordEvent('Vanta migration', client.name);
+  }
+  rerenderVanta();
+}
+
+function vantaCounts(title, data) {
+  const rows = Object.entries(data.counts || {});
+  const label = (k) => ({ ...VANTA_OBJECTS, files: 'Files', status: 'Control status' })[k] || k;
+  return h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'),
+    h('div', {},
+      h('strong', { text: title }),
+      rows.length ? h('div', { class: 'client-list', style: 'margin-top:6px' }, ...rows.map(([k, c]) => h('div', { class: 'review-item' },
+        h('span', { class: 'review-main' }, h('strong', { text: label(k) }),
+          h('small', { text: c.created + ' created · ' + c.updated + ' matched/updated · ' + c.skipped + ' skipped · ' + c.failed + ' failed' })))))
+        : h('p', { class: 'muted small', text: 'Nothing to migrate for the selected types.' }),
+      ...[...new Set(data.notes || [])].slice(0, 12).map((n) => h('p', { class: 'muted small', text: n })),
+      ...(data.errors || []).slice(0, 10).map((e) => h('p', { class: 'muted small', text: e })),
+      (data.errors || []).length > 10 ? h('p', { class: 'muted small', text: '…and ' + (data.errors.length - 10) + ' more. See Results.' }) : ''));
+}
+
+function renderVantaSource(source) {
+  const v = vantaState();
+  if (!v.status) queueMicrotask(vantaInit);
+  const connected = !!v.status?.connected;
+  const stepNames = ['Connect Vanta', 'Choose what to migrate', 'Check and preview', 'Migrate to ControlMap'];
+  const current = !connected ? 0 : !v.preflight ? 1 : !v.dryRun ? 2 : 3;
+
+  const region = h('select', { class: 'input', 'aria-label': 'Vanta region', disabled: connected || v.busy });
+  region.appendChild(h('option', { value: 'us', text: 'US, EU or AU (api.vanta.com)' }));
+  region.appendChild(h('option', { value: 'gov', text: 'Vanta for Government (api.vanta-gov.com)' }));
+  region.value = v.region;
+  region.addEventListener('change', () => { v.region = region.value; });
+
+  const connectCard = h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: connected ? 'Vanta connected' : 'Connect Vanta' }),
+    connected
+      ? h('div', {},
+        h('p', { class: 'muted', text: (v.status.frameworks ?? '?') + ' framework(s) available. The connection lasts for this browser session only.' }),
+        h('button', { class: 'link-btn', type: 'button', onclick: vantaDisconnect }, 'Disconnect Vanta'))
+      : h('div', {},
+        h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 10px' },
+          h('li', { text: 'In Vanta, open Settings → Developer Console (needs a Vanta admin).' }),
+          h('li', { text: 'Create an application for this migration only, with the read-only scope vanta-api.all:read.' }),
+          h('li', { text: 'Paste its client ID and secret below. Delete the application in Vanta when the migration is done.' })),
+        h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Region' }), region),
+        h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'vantaClientId', text: 'Client ID' }),
+          h('input', { id: 'vantaClientId', class: 'input', type: 'text', autocomplete: 'off', spellcheck: 'false', value: v.clientId })),
+        h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'vantaClientSecret', text: 'Client secret' }),
+          h('input', { id: 'vantaClientSecret', class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false' }),
+          h('span', { class: 'field-help', text: 'Kept in memory for this browser session only, never saved to disk. Vanta allows one active login per application, so don’t reuse an app another tool depends on.' })),
+        h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: v.busy || !isConnected(), onclick: vantaConnect }, v.busy ? 'Connecting…' : 'Connect Vanta')));
+
+  const chooseCard = connected ? (() => {
+    const client = h('select', { class: 'input', 'aria-label': 'ControlMap client' });
+    client.appendChild(h('option', { value: '', text: v.cmClients ? 'Select a ControlMap client…' : 'Loading clients…' }));
+    for (const c of v.cmClients || []) client.appendChild(h('option', { value: c.id, text: c.name }));
+    client.value = v.cmClientId;
+    client.addEventListener('change', () => { v.cmClientId = client.value; v.preflight = null; v.dryRun = null; v.result = null; vantaLoadLookups(); });
+
+    const pick = (label, key, options) => {
+      const s = h('select', { class: 'input', 'aria-label': label });
+      if (!options.length) s.appendChild(h('option', { value: '', text: v.lookups ? 'None in this client' : 'Choose a client first' }));
+      for (const o of options) s.appendChild(h('option', { value: o, text: o }));
+      s.value = v[key];
+      s.addEventListener('change', () => { v[key] = s.value; v.dryRun = null; });
+      return h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), s);
+    };
+    const check = (label, key, help) => {
+      const box = h('input', { type: 'checkbox' });
+      box.checked = !!v[key];
+      box.addEventListener('change', () => { v[key] = box.checked; v.preflight = null; v.dryRun = null; rerenderVanta(); });
+      return h('div', { class: 'field' }, h('label', { class: 'toggle-chip' }, box, label), help ? h('span', { class: 'field-help', text: help }) : '');
+    };
+    return h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Choose what to migrate' }),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Into ControlMap client' }), client),
+      h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Vanta frameworks' }),
+        h('div', { class: 'type-grid' }, ...(v.frameworks || []).map((f) => {
+          const box = h('input', { type: 'checkbox' });
+          box.checked = v.frameworkIds.has(f.id);
+          box.addEventListener('change', () => { box.checked ? v.frameworkIds.add(f.id) : v.frameworkIds.delete(f.id); v.preflight = null; v.dryRun = null; });
+          return h('label', { class: 'toggle-chip' }, box, f.name);
+        })),
+        h('span', { class: 'field-help', text: 'Controls are linked to the matching ControlMap framework’s requirements. Frameworks must already be enabled on the ControlMap client.' })),
+      h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Records' }),
+        h('div', { class: 'type-grid' }, ...Object.entries(VANTA_OBJECTS).map(([k, label]) => {
+          const box = h('input', { type: 'checkbox' });
+          box.checked = v.objects.has(k);
+          box.addEventListener('change', () => { box.checked ? v.objects.add(k) : v.objects.delete(k); v.dryRun = null; });
+          return h('label', { class: 'toggle-chip' }, box, label);
+        }))),
+      check('Include Vanta’s standard controls', 'includeLibrary', 'Off: only your custom controls. On: also the Vanta library controls in the chosen frameworks. Controls that already exist in ControlMap with the same code or name are matched, not duplicated.'),
+      pick('Control set for new controls', 'controlSet', v.lookups?.controlSets || []),
+      pick('Control family for new controls', 'controlFamily', v.lookups?.controlFamilies || []),
+      check('Estimate control status from Vanta results', 'deriveStatus', 'Vanta’s API has no control status. When on, a control whose tests and documents are all OK is set to Implemented, partly OK to Partially Implemented. Off: status is left for you to set.'),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn btn-secondary', type: 'button', disabled: v.busy || !v.cmClientId, onclick: vantaPreflight }, v.busy && !v.preflight ? 'Checking…' : 'Check readiness'),
+        h('button', { class: 'btn btn-secondary', type: 'button', disabled: v.busy || !v.preflight, onclick: () => vantaRun(true) }, 'Dry run'),
+        h('button', { class: 'btn btn-primary', type: 'button', disabled: v.busy || !v.dryRun, onclick: () => vantaRun(false) }, 'Migrate')));
+  })() : '';
+
+  const p = v.preflight;
+  const preflightBox = p ? h('div', { class: 'callout callout-info', style: 'display:block' }, icon('alert'),
+    h('div', {},
+      h('strong', { text: 'In Vanta' }),
+      h('p', { class: 'muted small', text: Object.entries(p.counts).map(([k, n]) => n + ' ' + (VANTA_OBJECTS[k] || k).toLowerCase()).join(' · ') }),
+      ...(p.frameworks || []).map((f) => h('p', { class: 'muted small', text: f.name + ': ' + (f.cmName ? 'matched to ' + f.cmName + ' · ' + f.requirementsMatched + ' of ' + f.requirements + ' requirements matched' : 'not enabled on this ControlMap client, so controls are created without framework links') })),
+      p.controls ? h('p', { class: 'muted small', text: 'Controls: ' + p.controls.match + ' already in ControlMap (matched) · ' + p.controls.create + ' to create' }) : '',
+      ...(p.notes || []).map((n) => h('p', { class: 'muted small', text: n })))) : '';
+
+  const notice = h('div', { class: 'callout callout-info' }, icon('alert'), h('div', {},
+    h('strong', { text: 'In progress. ' }),
+    'Built from Vanta’s API documentation and not yet run against a live Vanta account. Use Dry run first and check the results in ControlMap.'));
+
+  $('sourceDetail').replaceChildren(
+    ...detailHeader(source),
+    stepper(stepNames, current),
+    isConnected() ? '' : connectCallout(),
+    connectCard,
+    chooseCard,
+    preflightBox,
+    v.dryRun ? vantaCounts('Dry run: nothing was written', v.dryRun) : '',
+    v.result ? vantaCounts('Migration complete', v.result) : '',
+    v.busy && v.phase ? h('p', { class: 'muted small', 'aria-live': 'polite', text: v.phase }) : '',
+    v.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: v.error })) : '',
+    notice,
+  );
 }
 
 function detailHeader(source) {

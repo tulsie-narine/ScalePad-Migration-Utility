@@ -1,4 +1,4 @@
-importScripts('propel.js', 'myitp.js', 'so.js');
+importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js');
 
 const API_BASE = 'https://api.scalepad.com';
 const LMX_REQUEST_TIMEOUT_MS = 30000;
@@ -2170,6 +2170,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await listAccountItems(message.types || Object.keys(TEMPLATE_TYPES)) });
         case 'CLEANUP_DELETE_ACCOUNT_ITEMS':
           return sendResponse({ ok: true, data: await deleteAccountItems(message.items || []) });
+        case 'VANTA_STATUS':
+          return sendResponse({ ok: true, data: await self.Vanta.vantaStatus() });
+        case 'VANTA_CONNECT':
+          return sendResponse({ ok: true, data: await self.Vanta.vantaConnect(message.payload || {}) });
+        case 'VANTA_DISCONNECT':
+          return sendResponse({ ok: true, data: await self.Vanta.vantaDisconnect() });
+        case 'VANTA_FRAMEWORKS':
+          return sendResponse({ ok: true, data: await self.Vanta.vantaFrameworks() });
+        case 'VANTA_CM_CLIENTS':
+          return sendResponse({ ok: true, data: await cmtClients('dest') });
+        case 'VANTA_CM_LOOKUPS':
+          return sendResponse({ ok: true, data: await self.Vanta.vantaCmLookups(message.payload || {}) });
+        case 'VANTA_PREFLIGHT':
+          return sendResponse({ ok: true, data: await self.Vanta.vantaPreflight(message.payload || {}) });
+        case 'VANTA_MIGRATE_STEP':
+          return sendResponse({ ok: true, data: await self.Vanta.vantaStep(message.payload || {}) });
         case 'CMT_CLIENTS':
           return sendResponse({ ok: true, data: { source: await cmtClients('source'), dest: await cmtClients('dest') } });
         case 'CMT_PREFLIGHT':

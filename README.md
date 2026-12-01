@@ -27,7 +27,8 @@
   - [Propel Your MSP](#propel-your-msp)
   - [MyITProcess](#myitprocess)
   - [Strategy Overview](#strategy-overview)
-  - [Coming soon: vCIO Toolbox, ConnectWise CPQ and Vanta](#coming-soon)
+  - [Vanta → ControlMap](#vanta--controlmap)
+  - [Coming soon: vCIO Toolbox and ConnectWise CPQ](#coming-soon)
 - [ScalePad utilities](#scalepad-utilities)
 - [Checking results and fixing issues](#checking-results-and-fixing-issues)
 - [Privacy and security](#privacy-and-security)
@@ -47,7 +48,7 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **Strategy Overview** | ScalePad CS | Strategy templates, report assessments, IT Plan, Initiatives | ✅ Available |
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
 | **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
-| **Vanta** | ControlMap | Controls, evidence, policies, risks, vendors | 🕒 Coming soon |
+| **Vanta** | ControlMap | Controls, evidence and files, policies, risks, vendors | 🧪 In progress |
 
 It also includes five **ScalePad utilities**: Tenant migration, Client clean up, Template response types, ControlMap tenant migration and ControlMap workstream sync.
 
@@ -210,16 +211,37 @@ When a question has no vCIO rating, the engineer's Yes / No / N/A is used. Engin
 
 IT Plan items are scheduled from their dates, budget month, or Year › Quarter position. Placeholder years like "202X" stay unscheduled.
 
+### Vanta → ControlMap
+
+**In progress:** built from Vanta's API documentation and not yet run against a live Vanta account. Always use **Dry run** first.
+
+Unlike the other sources, Vanta is read through its API rather than its web pages, into one ControlMap client.
+
+1. **Create a Vanta app.** In Vanta, open **Settings → Developer Console** (you need to be a Vanta admin). Create an application for this migration only, with the read-only scope `vanta-api.all:read`.
+2. **Connect.** On the Vanta page in the panel, choose the region, paste the client ID and secret, and click **Connect Vanta**. Chrome asks for access to `api.vanta.com`. The secret is kept in memory for this browser session only. Vanta allows one active login per app, so don't reuse an app another tool depends on, and delete it in Vanta when you're done.
+3. **Choose.** Pick the ControlMap client, the Vanta frameworks, and what to bring: controls, policies, evidence & files, risks, vendors. New controls need a control set and family, which must already exist in ControlMap.
+4. **Check readiness, Dry run, then Migrate.** Vanta allows about 50 requests a minute, so a large account takes several minutes.
+
+| Vanta | Becomes in ControlMap | Notes |
+|---|---|---|
+| Controls (custom, plus Vanta's standard controls if you include them) | Controls linked to the framework's requirements | Matched to existing controls by code or name first. Owner by email. Type defaults to Preventive. |
+| Documents and their files | Evidence, linked to its controls, with the files attached | Files up to 10 MB upload directly; larger ones use an upload link. Deleted uploads are skipped. |
+| Policies | Policy outline with a link back to Vanta | Vanta's API has no policy text or approvals; new policies start In Review. |
+| Risk scenarios | Risks with likelihood, impact, category and owner, linked to controls | Treatment and residual scores go into the description: ControlMap can't set them by API. |
+| Vendors | Vendors with description, contact, risk level and website link | Names over 45 characters are shortened; the full name is kept in the description. |
+| *(optional)* Test and document results | Estimated control status | Off by default, and labelled as an estimate. |
+
+Not migrated: frameworks (enable them on the ControlMap client first), people, assets, Vanta's automated tests and integrations, audits, Trust Center and questionnaires.
+
 <a id="coming-soon"></a>
-### Coming soon: vCIO Toolbox, ConnectWise CPQ and Vanta
+### Coming soon: vCIO Toolbox and ConnectWise CPQ
 
 <img src="docs/images/coming-soon-cpq.png" alt="ConnectWise CPQ, coming soon" width="300" align="right">
 
-All three appear in the panel with a **Coming soon** badge.
+Both appear in the panel with a **Coming soon** badge.
 
 - **vCIO Toolbox → ScalePad CS:** planning and client strategy.
 - **ConnectWise CPQ → Quoter:** your CPQ **quote templates** moved into Quoter.
-- **Vanta → ControlMap:** controls, evidence and files, policies, risks and vendors, read through Vanta's API with a read-only app you create.
 
 Their pages show how the migration will work. The full migration isn't built yet.
 

@@ -27,7 +27,7 @@ window.MIGRATION_SOURCES = [
     origins: ['https://*.propelyourmsp.com/*'],
     match: /\.propelyourmsp\.com\//i,
     startUrl: 'https://app.propelyourmsp.com/',
-    status: 'building',
+    status: 'ready',
   },
   {
     id: 'strategyoverview',
@@ -40,7 +40,7 @@ window.MIGRATION_SOURCES = [
     origins: ['https://*.strategyoverview.com/*'],
     match: /\.strategyoverview\.com\//i,
     startUrl: 'https://app.us.strategyoverview.com/',
-    status: 'building',
+    status: 'ready',
   },
   {
     id: 'vciotoolbox',
@@ -75,21 +75,12 @@ window.MIGRATION_SOURCES = [
     destination: 'ControlMap',
     fallback: 'VA',
     logo: '../icons/vanta-logo.svg',
-    // Planned: the migration will read Vanta's API (api.vanta.com) with a read-only app the user creates;
-    // no host permission is requested until it is built.
-    origins: ['https://app.vanta.com/*'],
+    // API-to-API: reads Vanta's Manage API with a read-only app the user creates (see vanta.js),
+    // so access is to api.vanta.com rather than the Vanta web app. Gov tenants use api.vanta-gov.com.
+    origins: ['https://api.vanta.com/*'],
     match: /^https:\/\/app\.vanta\.com\//i,
     startUrl: 'https://app.vanta.com/',
-    status: 'planned',
-    plan: {
-      steps: [
-        ['Connect Vanta', 'Create a read-only app in Vanta’s Developer Console (Vanta admin required) and paste its client ID and secret.'],
-        ['Choose what to migrate', 'Pick frameworks, controls, evidence and files, policies, risks and vendors, and the ControlMap client.'],
-        ['Check and preview', 'See missing frameworks, control sets and owners in ControlMap, and how controls match, before anything is written.'],
-        ['Migrate to ControlMap', 'Records are created through the ControlMap API. Re-runs skip what was already moved.'],
-      ],
-      notBuilt: 'This migration is still being built. Nothing is read from Vanta yet, and no Vanta credentials are asked for.',
-    },
+    status: 'building', // built from the API docs; not yet run against a live Vanta account
   },
 ];
 
