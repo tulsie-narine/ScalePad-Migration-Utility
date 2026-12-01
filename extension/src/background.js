@@ -2116,6 +2116,86 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   return out;
 }
 
+// ---------- backup: settings and migration records ----------
+// One file a user can carry to another computer or Chrome profile. API keys and connection
+// secrets are never included. Records merge (an entry this browser already has wins); settings
+// are applied only when the user says so.
+
+const BACKUP_KIND = 'scalepad-migration-utility-backup';
+// Everything that stops a re-run from duplicating work.
+const BACKUP_LEDGER_KEYS = ['propelMigrationLedger', 'controlmapTenantLedger', 'tenantMigrationLedger', 'controlmapSyncItems', 'vantaMigrationLedger', 'drataMigrationLedger'];
+const BACKUP_SETTING_KEYS = ['evaluateUserId', 'uiPrefs'];
+const BACKUP_SETTING_PREFIXES = ['propelClientMap']; // saved client matches, one key per source
+
+async function exportBackup() {
+  const all = await chrome.storage.local.get(null);
+  const ledgers = {};
+  for (const key of BACKUP_LEDGER_KEYS) if (all[key] != null) ledgers[key] = all[key];
+  const settings = {};
+  for (const key of BACKUP_SETTING_KEYS) if (all[key] != null) settings[key] = all[key];
+  for (const key of Object.keys(all)) if (BACKUP_SETTING_PREFIXES.some((p) => key.startsWith(p))) settings[key] = all[key];
+  return {
+    kind: BACKUP_KIND, version: 2, exportedAt: new Date().toISOString(),
+    extensionVersion: chrome.runtime.getManifest().version,
+    settings, ledgers, summary: backupSummary(ledgers),
+  };
+}
+
+/** Count leaf entries per record: an entry is anything with an id, or a plain value. */
+function backupCount(node) {
+  if (node == null || typeof node !== 'object') return 1;
+  if (node.id != null) return 1;
+  return Object.values(node).reduce((n, v) => n + backupCount(v), 0);
+}
+function backupSummary(ledgers) {
+  return Object.fromEntries(Object.entries(ledgers).map(([k, v]) => [k, backupCount(v)]));
+}
+
+/** Merge b into a; entries already in a win. Returns the number of entries added. */
+function backupMerge(a, b) {
+  let added = 0;
+  for (const [k, v] of Object.entries(b || {})) {
+    if (!(k in a)) { a[k] = v; added += backupCount(v); continue; }
+    const leaf = (x) => x == null || typeof x !== 'object' || x.id != null;
+    if (!leaf(a[k]) && !leaf(v)) added += backupMerge(a[k], v);
+  }
+  return added;
+}
+
+async function importBackup({ file, applySettings = false }) {
+  if (!file || typeof file !== 'object') throw new Error('That file is not a Migration Utility backup.');
+  // Version 1 files held only the Propel record.
+  const ledgers = file.kind === BACKUP_KIND ? file.ledgers || {}
+    : file.kind === 'scalepad-migration-ledger' || file.ledger || file.audits ? { propelMigrationLedger: file.ledger || file } : null;
+  if (!ledgers) throw new Error('That file is not a Migration Utility backup.');
+  const current = await chrome.storage.local.get([...BACKUP_LEDGER_KEYS]);
+  const added = {};
+  const update = {};
+  for (const key of BACKUP_LEDGER_KEYS) {
+    if (!ledgers[key]) continue;
+    const merged = current[key] && typeof current[key] === 'object' ? current[key] : {};
+    added[key] = backupMerge(merged, ledgers[key]);
+    update[key] = merged;
+  }
+  // The Propel record is read as { audits, projects }; never leave either missing.
+  if (update.propelMigrationLedger) update.propelMigrationLedger = { audits: {}, projects: {}, ...update.propelMigrationLedger };
+  let settingsApplied = [];
+  if (applySettings && file.settings) {
+    const allowed = Object.keys(file.settings).filter((k) => BACKUP_SETTING_KEYS.includes(k) || BACKUP_SETTING_PREFIXES.some((p) => k.startsWith(p)));
+    const existing = await chrome.storage.local.get(allowed);
+    for (const k of allowed) {
+      const v = file.settings[k];
+      // Client matches merge (this browser's choices win); other settings are replaced.
+      if (BACKUP_SETTING_PREFIXES.some((p) => k.startsWith(p)) && existing[k] && typeof existing[k] === 'object') update[k] = { ...v, ...existing[k] };
+      else update[k] = v;
+    }
+    settingsApplied = allowed;
+  }
+  await chrome.storage.local.set(update);
+  forgetAdoptionCache();
+  return { added, settingsApplied, total: backupSummary(await chrome.storage.local.get(BACKUP_LEDGER_KEYS)) };
+}
+
 // ---------- message router ----------
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -2235,6 +2315,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await addTemplateResponse(message.payload) });
         case 'PREFLIGHT_CLIENT':
           return sendResponse({ ok: true, data: await preflightClient(message.payload) });
+        case 'EXPORT_BACKUP':
+          return sendResponse({ ok: true, data: await exportBackup() });
+        case 'IMPORT_BACKUP':
+          return sendResponse({ ok: true, data: await importBackup(message.payload || {}) });
         case 'GET_PROPEL_LEDGER':
           return sendResponse({ ok: true, data: await propelLedger() });
         case 'IMPORT_PROPEL_LEDGER': {

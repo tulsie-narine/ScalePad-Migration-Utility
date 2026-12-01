@@ -99,8 +99,9 @@ Open **Settings** (the gear at the bottom of the side rail).
 1. **Connect ScalePad CS.** Paste your ScalePad API key and click **Save & Test**. A green tick confirms the connection.
    - Don't have a key? An account admin can create one in ScalePad. It needs read and write access to Lifecycle Manager (ScalePad CS).
    - The key is stored only in this browser and is sent only to `api.scalepad.com`.
-2. **Choose the evaluating user.** Assessments created during a migration are recorded as evaluated by this person, unless the tool finds a matching owner for them (see below).
+2. **Choose the default assigned user.** Each migrated item keeps its owner: the person who owns, created or evaluated it in the source is matched to a ScalePad user by email, then by name. This user is used only when there is no match.
 3. **Allow source access.** The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.
+4. **Arrange the sources (optional).** On the home screen, click **Reorder** next to *Migrate from*, then drag the sources or use the arrows. The order is saved in this browser, applies to the side rail too, and is included in backups. **Reset** restores the default order.
 
 <br clear="right">
 
@@ -376,7 +377,7 @@ Every item is also collected in the **Migration issues** centre (the clipboard i
 
 **Re-running is safe.** Run the same client again and the utility skips what's already there and only repairs what had problems.
 
-**Running from more than one computer.** The record of what's been migrated is kept in the browser you ran it from. Starting a run on a second computer, in another Chrome profile, or after reinstalling the extension doesn't duplicate anything: before creating an assessment or initiative, the utility checks ScalePad CS for a copy an earlier run already made and updates that instead. The run summary says when this happens. To skip the check (and the time it takes), open **Settings › Migration record**, **Export record** on the first computer and **Import record** on the second.
+**Running from more than one computer.** The record of what's been migrated is kept in the browser you ran it from. Starting a run on a second computer, in another Chrome profile, or after reinstalling the extension doesn't duplicate anything: before creating an assessment or initiative, the utility checks ScalePad CS for a copy an earlier run already made and updates that instead. The run summary says when this happens. To skip the check (and the time it takes), and to bring your settings along, open **Settings › Backup**: **Export backup** on the first computer and **Import backup** on the second. The backup holds every migration record (Propel, MyITProcess, Strategy Overview, Vanta, Drata and the tenant migrations) plus your default assigned user, source order and saved client matches. It never includes API keys or other secrets. Importing merges records, keeping entries the second computer already has, and asks before applying settings.
 
 <br clear="right">
 

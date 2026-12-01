@@ -463,3 +463,12 @@ body.actionbar-open .toast { bottom: 110px; }
 .filter-select { min-height: 32px; padding: 4px 8px; font-size: 13px; }
 .filter-scan { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 .filter-count { margin: -4px 0 8px; }
+
+/* Reorder mode on the home source list */
+.reorder-actions { display: inline-flex; gap: 12px; }
+.source-card.is-reordering { grid-template-columns: 40px minmax(0,1fr) auto; cursor: grab; }
+.source-card.is-reordering:hover { transform: none; }
+.source-card.is-dragging { opacity: .5; }
+.source-card.is-drop-target { border-color: var(--atmosphere); box-shadow: 0 0 0 3px rgba(72,157,126,.15); }
+.reorder-btns { display: inline-flex; gap: 4px; }
+.reorder-btns .btn { min-width: 30px; padding-left: 0; padding-right: 0; justify-content: center; }

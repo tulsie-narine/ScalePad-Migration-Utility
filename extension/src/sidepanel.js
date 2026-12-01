@@ -165,7 +165,7 @@ function mountActionBar(bar) {
 function renderRail() {
   const rail = $('railSources');
   rail.replaceChildren();
-  for (const source of SOURCES) {
+  for (const source of orderedSources()) {
     const button = h('button', {
       class: 'rail-source',
       type: 'button',
@@ -239,15 +239,105 @@ function renderHome() {
       h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => setView('settings') }, 'Settings'))
     : '');
 
-  $('sourceCards').replaceChildren(...SOURCES.map((source) => h('button', {
-    class: 'source-card' + (detected?.id === source.id ? ' is-detected' : ''),
-    type: 'button',
-    onclick: () => openSource(source.id),
-  },
-  makeLogo(source),
-  h('span', {}, h('strong', { text: source.name }), h('small', { text: source.tagline })),
-  detected?.id === source.id ? h('span', { class: 'chip chip-success', text: 'Detected' }) : statusChip(source.status),
-  )));
+  renderSourceCards(detected);
+}
+
+// ----- source order (a per-browser preference, included in backups) -----
+
+const PREFS_KEY = 'uiPrefs';
+
+async function loadPrefs() {
+  try { state.prefs = (await chrome.storage.local.get(PREFS_KEY))[PREFS_KEY] || {}; } catch (_e) { state.prefs = {}; }
+}
+async function savePrefs() {
+  try { await chrome.storage.local.set({ [PREFS_KEY]: state.prefs }); } catch (_e) { /* best effort */ }
+}
+
+/** Sources in the user's saved order; sources added since the order was saved keep their default place. */
+function orderedSources() {
+  const saved = state.prefs?.sourceOrder || [];
+  if (!saved.length) return SOURCES;
+  const rank = new Map(saved.map((id, i) => [id, i]));
+  const defaultRank = new Map(SOURCES.map((s, i) => [s.id, i]));
+  return [...SOURCES].sort((a, b) => {
+    const ra = rank.has(a.id) ? rank.get(a.id) : saved.length + defaultRank.get(a.id);
+    const rb = rank.has(b.id) ? rank.get(b.id) : saved.length + defaultRank.get(b.id);
+    return ra - rb;
+  });
+}
+
+async function setSourceOrder(ids) {
+  state.prefs = { ...(state.prefs || {}), sourceOrder: ids };
+  await savePrefs();
+  renderRail();
+  renderSourceCards(detectedSource());
+}
+
+function moveSource(id, delta) {
+  const ids = orderedSources().map((s) => s.id);
+  const from = ids.indexOf(id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= ids.length) return;
+  ids.splice(to, 0, ids.splice(from, 1)[0]);
+  setSourceOrder(ids).then(() => document.querySelector('[data-move="' + id + '"][data-dir="' + (delta < 0 ? 'up' : 'down') + '"]')?.focus());
+}
+
+function renderSourceCards(detected) {
+  const reordering = !!state.reordering;
+  const list = orderedSources();
+
+  // Header action: Reorder / Done, plus Reset while reordering.
+  const head = document.querySelector('#sourcesHeading')?.parentElement;
+  if (head) {
+    head.querySelector('.reorder-actions')?.remove();
+    head.appendChild(h('span', { class: 'reorder-actions' },
+      reordering && state.prefs?.sourceOrder?.length
+        ? h('button', { class: 'link-btn', type: 'button', onclick: async () => { state.prefs = { ...state.prefs, sourceOrder: [] }; await savePrefs(); renderRail(); renderSourceCards(detected); } }, 'Reset')
+        : '',
+      h('button', { class: 'link-btn', type: 'button', 'aria-pressed': String(reordering), onclick: () => { state.reordering = !reordering; renderSourceCards(detected); } }, reordering ? 'Done' : 'Reorder')));
+  }
+
+  if (!reordering) {
+    $('sourceCards').replaceChildren(...list.map((source) => h('button', {
+      class: 'source-card' + (detected?.id === source.id ? ' is-detected' : ''),
+      type: 'button',
+      onclick: () => openSource(source.id),
+    },
+    makeLogo(source),
+    h('span', {}, h('strong', { text: source.name }), h('small', { text: source.tagline })),
+    detected?.id === source.id ? h('span', { class: 'chip chip-success', text: 'Detected' }) : statusChip(source.status),
+    )));
+    return;
+  }
+
+  // Reorder mode: drag a card, or use the arrow buttons (keyboard friendly).
+  $('sourceCards').replaceChildren(
+    h('p', { class: 'muted small', style: 'margin:0 2px 6px', text: 'Drag a source, or use the arrows. The order is saved in this browser and included in backups.' }),
+    ...list.map((source, i) => {
+      const card = h('div', { class: 'source-card is-reordering', draggable: 'true', dataset: { id: source.id } },
+        makeLogo(source),
+        h('span', {}, h('strong', { text: source.name }), h('small', { text: source.tagline })),
+        h('span', { class: 'reorder-btns' },
+          h('button', { class: 'btn btn-secondary btn-sm', type: 'button', 'aria-label': 'Move ' + source.name + ' up', disabled: i === 0, dataset: { move: source.id, dir: 'up' }, onclick: () => moveSource(source.id, -1) }, '↑'),
+          h('button', { class: 'btn btn-secondary btn-sm', type: 'button', 'aria-label': 'Move ' + source.name + ' down', disabled: i === list.length - 1, dataset: { move: source.id, dir: 'down' }, onclick: () => moveSource(source.id, 1) }, '↓')));
+      card.addEventListener('dragstart', (e) => { state.dragSource = source.id; card.classList.add('is-dragging'); e.dataTransfer.effectAllowed = 'move'; });
+      card.addEventListener('dragend', () => { state.dragSource = null; card.classList.remove('is-dragging'); });
+      card.addEventListener('dragover', (e) => { if (state.dragSource && state.dragSource !== source.id) { e.preventDefault(); card.classList.add('is-drop-target'); } });
+      card.addEventListener('dragleave', () => card.classList.remove('is-drop-target'));
+      card.addEventListener('drop', (e) => {
+        e.preventDefault();
+        card.classList.remove('is-drop-target');
+        const dragged = state.dragSource;
+        if (!dragged || dragged === source.id) return;
+        const ids = orderedSources().map((s) => s.id).filter((x) => x !== dragged);
+        const at = ids.indexOf(source.id);
+        // Dropping on the lower half of a card puts it after that card.
+        const after = e.offsetY > card.offsetHeight / 2;
+        ids.splice(after ? at + 1 : at, 0, dragged);
+        setSourceOrder(ids);
+      });
+      return card;
+    }));
 }
 
 function utilityIcon(utility) {
@@ -1884,32 +1974,44 @@ function renderSettings() {
     })),
   );
 
-  // migration record (the ledger that stops a second run duplicating the first)
+  // backup: settings + every migration record (the ledgers that stop a second run duplicating the first)
   const ledgerCard = h('section', { class: 'card', 'aria-labelledby': 'ledgerTitle' },
-    h('h2', { id: 'ledgerTitle', class: 'card-title', text: 'Migration record' }),
-    h('p', { class: 'muted', text: 'What this browser has already migrated. Export it before running the same migration from another computer or Chrome profile, then import it there so nothing is created twice.' }),
+    h('h2', { id: 'ledgerTitle', class: 'card-title', text: 'Backup' }),
+    h('p', { class: 'muted', text: 'Your settings and everything this browser has already migrated, in one file. Import it on another computer or Chrome profile to pick up where you left off without creating anything twice.' }),
+    h('ul', { class: 'muted small', style: 'padding-left:18px;margin:8px 0 0' },
+      h('li', { text: 'Settings: default assigned user, source order, saved client matches.' }),
+      h('li', { text: 'Migration records: ' + Object.values(BACKUP_LABELS).join(', ') + '.' }),
+      h('li', { text: 'Not included: API keys, Vanta and Drata credentials, and other secrets.' })),
     h('div', { class: 'picker-actions', style: 'margin-top:10px' },
-      h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: exportLedger }, 'Export record'),
-      h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: importLedger }, 'Import record')),
-    h('span', { class: 'field-help', style: 'margin-top:8px', text: 'Items migrated on another machine are also detected automatically during a run, so importing is a shortcut, not a requirement.' }),
+      h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: exportLedger }, 'Export backup'),
+      h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: importLedger }, 'Import backup')),
+    h('span', { class: 'field-help', style: 'margin-top:8px', text: 'Importing merges records (entries already in this browser win) and asks before applying settings. Files from the older “Export record” still import.' }),
   );
 
   body.replaceChildren(apiCard, defaultsCard, accessCard, ledgerCard);
 }
 
+const BACKUP_LABELS = {
+  propelMigrationLedger: 'Propel, MyITProcess and Strategy Overview',
+  controlmapTenantLedger: 'ControlMap tenant migration',
+  tenantMigrationLedger: 'ScalePad CS tenant migration',
+  controlmapSyncItems: 'ControlMap workstream sync',
+  vantaMigrationLedger: 'Vanta → ControlMap',
+  drataMigrationLedger: 'Drata → ControlMap',
+};
+
 async function exportLedger() {
-  const res = await send({ type: 'GET_PROPEL_LEDGER' });
-  if (!res.ok) { showToast('Could not read the migration record.'); return; }
-  const counts = { audits: Object.keys(res.data?.audits || {}).length, projects: Object.keys(res.data?.projects || {}).length };
-  const payload = JSON.stringify({ kind: 'scalepad-migration-ledger', version: 1, exportedAt: new Date().toISOString(), ledger: res.data }, null, 2);
+  const res = await send({ type: 'EXPORT_BACKUP' });
+  if (!res.ok) { showToast('Could not read the settings and records.'); return; }
   const a = h('a', {
-    href: URL.createObjectURL(new Blob([payload], { type: 'application/json' })),
-    download: 'scalepad-migration-record-' + new Date().toISOString().slice(0, 10) + '.json',
+    href: URL.createObjectURL(new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' })),
+    download: 'scalepad-migration-utility-backup-' + new Date().toISOString().slice(0, 10) + '.json',
   });
   document.body.appendChild(a);
   a.click();
   a.remove();
-  showToast('Exported ' + counts.audits + ' assessments and ' + counts.projects + ' initiatives.');
+  const entries = Object.values(res.data.summary || {}).reduce((n, x) => n + x, 0);
+  showToast('Exported your settings and ' + entries + ' migration record entr' + (entries === 1 ? 'y' : 'ies') + '. No API keys are included.');
 }
 
 function importLedger() {
@@ -1920,11 +2022,26 @@ function importLedger() {
     if (!file) return;
     let parsed;
     try { parsed = JSON.parse(await file.text()); } catch (_e) { showToast('That file is not valid JSON.'); return; }
-    const ledger = parsed?.ledger || parsed;
-    const res = await send({ type: 'IMPORT_PROPEL_LEDGER', payload: { ledger } });
+    const s = parsed?.settings || {};
+    const parts = [
+      s.evaluateUserId ? 'default assigned user' : null,
+      s.uiPrefs?.sourceOrder?.length ? 'source order' : null,
+      Object.keys(s).some((k) => k.startsWith('propelClientMap')) ? 'saved client matches' : null,
+    ].filter(Boolean);
+    const applySettings = parts.length
+      ? confirm('Migration records in this file will be merged into this browser’s records.\n\nAlso apply its settings (' + parts.join(', ') + ')?\n\nOK applies them; Cancel imports the records only.')
+      : false;
+    const res = await send({ type: 'IMPORT_BACKUP', payload: { file: parsed, applySettings } });
     if (!res.ok) { showToast(res.error || 'Could not import that file.'); return; }
-    const { added, total } = res.data;
-    showToast('Added ' + (added.audits + added.projects) + ' new entries — now tracking ' + total.audits + ' assessments and ' + total.projects + ' initiatives.');
+    const added = Object.values(res.data.added || {}).reduce((n, x) => n + x, 0);
+    if (res.data.settingsApplied.length) {
+      await loadPrefs();
+      const cfg = await send({ type: 'GET_CONFIG' });
+      if (cfg.ok) state.config = cfg.data || state.config;
+      renderRail();
+      if (state.view === 'settings') renderSettings(); else renderHome();
+    }
+    showToast('Added ' + added + ' new record entr' + (added === 1 ? 'y' : 'ies') + (res.data.settingsApplied.length ? ' and applied the settings.' : '.'));
   });
   document.body.appendChild(picker);
   picker.click();
@@ -3946,6 +4063,7 @@ chrome.runtime.onMessage.addListener((message) => {
 
 (async function init() {
   await loadIssues();
+  await loadPrefs();
   renderFooter();
   renderRail();
   setView('home');
