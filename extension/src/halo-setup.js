@@ -193,9 +193,20 @@ async function haloSetup({ ticketTypeIds = [], workflowIds = [], roles = [], dry
   } else {
     say('Role field', 'Create "' + HALO_NAMES.fieldLabel + '" with ' + roles.join(', '));
     if (!dryRun) {
-      field = haloOne(await haloApi('POST', '/FieldInfo', [{ name: HALO_NAMES.field, label: HALO_NAMES.fieldLabel, type: 2, custom: 1, usage: 1, extratype: 1, tab_name: 'Additional Fields', values: roles.map((name) => ({ name })) }]));
+      // Built from a working field's own settings (standard drop-down, agents only); a bare
+      // create leaves the input type unset and Halo renders it with no label or values.
+      const fieldTpl = await haloTemplate('send-to-am-field.json');
+      // Halo only registers a field's label for the ticket screens when the label is *changed*
+      // on an existing field; a label set at create time shows as "!#?UnknownString?#!" with no
+      // options. So create with a temporary label, then rename it to the real one (verified live).
+      field = haloOne(await haloApi('POST', '/FieldInfo', [{ ...fieldTpl, name: HALO_NAMES.field, label: HALO_NAMES.fieldLabel + ' (setting up)', values: roles.map((name) => ({ name })) }]));
       st.created.field = field.id;
       await haloSaveState(base, st);
+      // Rename to the real label, and default to Account Manager (or the first role) as the hand-built field does.
+      const full = await haloApi('GET', '/FieldInfo/' + field.id + '?includedetails=true');
+      const def = (full.values || []).find((v) => hNorm(v.name) === 'account manager') || (full.values || [])[0];
+      await haloApi('POST', '/FieldInfo', [{ ...full, label: HALO_NAMES.fieldLabel, ...(def ? { defaultvalue: String(def.id) } : {}) }]);
+      field = { ...field, name: full.name };
     }
   }
 
@@ -265,7 +276,9 @@ async function haloSetup({ ticketTypeIds = [], workflowIds = [], roles = [], dry
     if (!dryRun) {
       const key = (await getConfig()).apiKey;
       integration = haloOne(await haloApi('POST', '/CustomIntegration', [{
-        ...hStrip(integTpl, ['id', 'guid']), guid: uuid(), name: HALO_NAMES.integration, client_secret: key,
+        // The header value is written through new_client_secret (what Halo's own form posts);
+        // client_secret is ignored and leaves Halo sending an invalid key (401).
+        ...hStrip(integTpl, ['id', 'guid']), guid: uuid(), name: HALO_NAMES.integration, new_client_secret: key,
         methods: integTpl.methods.map((m) => ({ ...hStrip(m, ['id', 'integration_id', 'integration_name', 'integration_baseurl', 'full_name']), guid: uuid() })),
       }]));
       st.created.integration = integration.id;
@@ -295,6 +308,8 @@ async function haloSetup({ ticketTypeIds = [], workflowIds = [], roles = [], dry
       const vars = rb.input_variables.map((v) => {
         const c = hStrip(v, ['id', 'guid', 'runbook_id']);
         if (c.key === 'halo_link') c.value = base + '/ticket?id=<<ticket^id>>';
+        // Read the role from the field this setup actually uses (Halo names it CF + field name).
+        if (c.key === 'cs_role') c.value = '<<' + (field?.name || 'CF' + HALO_NAMES.field) + '!>>';
         return c;
       });
       runbook = haloOne(await haloApi('POST', '/Webhook', [{
@@ -318,7 +333,14 @@ async function haloSetup({ ticketTypeIds = [], workflowIds = [], roles = [], dry
       st.created.notification = n.id;
       await haloSaveState(base, st);
     }
-  } else if (dryRun) say('Trigger', 'Start the runbook when an agent uses the button');
+  } else if (dryRun) {
+    let has = false;
+    if (runbook?.id && action?.id) {
+      const full = await haloApi('GET', '/Webhook/' + runbook.id + '?includedetails=true').catch(() => null);
+      has = (full?.events || []).some((e) => Number(e.value1) === Number(action.id));
+    }
+    say('Trigger', has ? 'Already starts the runbook' : 'Start the runbook when an agent uses the button');
+  }
 
   if (!dryRun) { st.installedAt = new Date().toISOString(); await haloSaveState(base, st); }
   return { plan, notes, dryRun };
