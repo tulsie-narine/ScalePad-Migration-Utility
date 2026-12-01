@@ -27,7 +27,7 @@
   - [Propel Your MSP](#propel-your-msp)
   - [MyITProcess](#myitprocess)
   - [Strategy Overview](#strategy-overview)
-  - [Coming soon: vCIO Toolbox and ConnectWise CPQ](#coming-soon)
+  - [Coming soon: vCIO Toolbox, ConnectWise CPQ and Vanta](#coming-soon)
 - [ScalePad utilities](#scalepad-utilities)
 - [Checking results and fixing issues](#checking-results-and-fixing-issues)
 - [Privacy and security](#privacy-and-security)
@@ -47,6 +47,7 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **Strategy Overview** | ScalePad CS | Strategy templates, report assessments, IT Plan, Initiatives | ✅ Available |
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
 | **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
+| **Vanta** | ControlMap | Controls, evidence, policies, risks, vendors | 🕒 Coming soon |
 
 It also includes five **ScalePad utilities**: Tenant migration, Client clean up, Template response types, ControlMap tenant migration and ControlMap workstream sync.
 
@@ -210,14 +211,15 @@ When a question has no vCIO rating, the engineer's Yes / No / N/A is used. Engin
 IT Plan items are scheduled from their dates, budget month, or Year › Quarter position. Placeholder years like "202X" stay unscheduled.
 
 <a id="coming-soon"></a>
-### Coming soon: vCIO Toolbox and ConnectWise CPQ
+### Coming soon: vCIO Toolbox, ConnectWise CPQ and Vanta
 
 <img src="docs/images/coming-soon-cpq.png" alt="ConnectWise CPQ, coming soon" width="300" align="right">
 
-Both appear in the panel with a **Coming soon** badge.
+All three appear in the panel with a **Coming soon** badge.
 
 - **vCIO Toolbox → ScalePad CS:** planning and client strategy.
 - **ConnectWise CPQ → Quoter:** your CPQ **quote templates** moved into Quoter.
+- **Vanta → ControlMap:** controls, evidence and files, policies, risks and vendors, read through Vanta's API with a read-only app you create.
 
 Their pages show how the migration will work. The full migration isn't built yet.
 

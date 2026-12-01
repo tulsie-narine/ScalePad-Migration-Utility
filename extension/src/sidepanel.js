@@ -2120,24 +2120,26 @@ function connectCallout() {
 function renderGenericSource(source) {
   const granted = !!state.access[source.id];
   const onSource = detectedSource()?.id === source.id;
-  const steps = ['Allow page access', 'Open ' + source.name, 'Scan the page', 'Review and push'];
-  const current = !granted ? 0 : !onSource ? 1 : 2;
+  // A source can describe its own workflow (e.g. API-based ones) with plan.steps: [[title, text], …].
+  const planSteps = source.plan?.steps || [
+    ['Allow page access', 'Lets the utility read ' + source.name + ' pages you open.'],
+    ['Open the source page', 'Navigate to the client or roadmap you want to bring over.'],
+    ['Scan and review', 'We read the page and show the records we found.'],
+    ['Push to ' + (source.destination || 'ScalePad CS'), 'Matched records are written through the ' + (source.destination || 'ScalePad CS') + ' API.'],
+  ];
+  const steps = source.plan?.steps ? planSteps.map(([title]) => title) : ['Allow page access', 'Open ' + source.name, 'Scan the page', 'Review and push'];
+  const current = source.plan?.steps ? 0 : !granted ? 0 : !onSource ? 1 : 2;
 
   const card = h('section', { class: 'card' },
     h('h2', { class: 'card-title', text: 'How this migration works' }),
     h('p', { class: 'muted', text: source.description }),
-    h('ol', { class: 'steps-preview' },
-      h('li', {}, h('span', {}, h('strong', { text: 'Allow page access' }), 'Lets the utility read ' + source.name + ' pages you open.')),
-      h('li', {}, h('span', {}, h('strong', { text: 'Open the source page' }), 'Navigate to the client or roadmap you want to bring over.')),
-      h('li', {}, h('span', {}, h('strong', { text: 'Scan and review' }), 'We read the page and show the records we found.')),
-      h('li', {}, h('span', {}, h('strong', { text: 'Push to ' + (source.destination || 'ScalePad CS') }), 'Matched records are written through the ' + (source.destination || 'ScalePad CS') + ' API.')),
-    ),
+    h('ol', { class: 'steps-preview' }, ...planSteps.map(([title, text]) => h('li', {}, h('span', {}, h('strong', { text: title }), text)))),
   );
 
   const actions = source.status === 'planned'
     ? h('section', { class: 'card' },
       h('h2', { class: 'card-title', text: 'Not built yet' }),
-      h('p', { class: 'muted', text: 'This migration is still being built, so the utility does not read ' + source.origins[0].replace('https://', '').replace('/*', '') + ' and does not ask for access to it.' }))
+      h('p', { class: 'muted', text: source.plan?.notBuilt || 'This migration is still being built, so the utility does not read ' + source.origins[0].replace('https://', '').replace('/*', '') + ' and does not ask for access to it.' }))
     : h('section', { class: 'card' },
     !granted
       ? h('div', {},
@@ -2157,7 +2159,7 @@ function renderGenericSource(source) {
       h('strong', { text: source.status === 'building' ? 'In progress. ' : 'Coming soon. ' }),
       source.status === 'building'
         ? 'Record extraction for ' + source.name + ' is being built. Page access and scanning work today.'
-        : 'Full migration for ' + source.name + ' is planned. You can allow access and capture pages now.'))
+        : 'Migration from ' + source.name + ' is planned. Nothing is read from ' + source.name + ' until it is built.'))
     : '';
 
   $('sourceDetail').replaceChildren(

@@ -67,6 +67,30 @@ window.MIGRATION_SOURCES = [
     startUrl: 'https://sellapp.quosalsell.com/',
     status: 'planned',
   },
+  {
+    id: 'vanta',
+    name: 'Vanta',
+    tagline: 'Compliance program into ControlMap',
+    description: 'Move your Vanta controls, evidence and files, policies, risks and vendors into ControlMap.',
+    destination: 'ControlMap',
+    fallback: 'VA',
+    logo: '../icons/vanta-logo.svg',
+    // Planned: the migration will read Vanta's API (api.vanta.com) with a read-only app the user creates;
+    // no host permission is requested until it is built.
+    origins: ['https://app.vanta.com/*'],
+    match: /^https:\/\/app\.vanta\.com\//i,
+    startUrl: 'https://app.vanta.com/',
+    status: 'planned',
+    plan: {
+      steps: [
+        ['Connect Vanta', 'Create a read-only app in Vanta’s Developer Console (Vanta admin required) and paste its client ID and secret.'],
+        ['Choose what to migrate', 'Pick frameworks, controls, evidence and files, policies, risks and vendors, and the ControlMap client.'],
+        ['Check and preview', 'See missing frameworks, control sets and owners in ControlMap, and how controls match, before anything is written.'],
+        ['Migrate to ControlMap', 'Records are created through the ControlMap API. Re-runs skip what was already moved.'],
+      ],
+      notBuilt: 'This migration is still being built. Nothing is read from Vanta yet, and no Vanta credentials are asked for.',
+    },
+  },
 ];
 
 // Which ScalePad product a utility belongs to. Accents are the canonical product accents:
