@@ -771,15 +771,19 @@ const rerenderTemplateResponses = () => {
 };
 
 function currentResponseLabels(template) {
+  // label -> { options, wordings }: a label can appear more than once per question with different wording.
   const counts = new Map();
   for (const category of template?.categories || []) {
     for (const question of category.questions || []) {
       for (const criterion of question.criteria || []) {
-        counts.set(criterion.label_enum, (counts.get(criterion.label_enum) || 0) + 1);
+        const entry = counts.get(criterion.label_enum) || { options: 0, wordings: new Set() };
+        entry.options++;
+        entry.wordings.add(String(criterion.description || '').trim().toLowerCase());
+        counts.set(criterion.label_enum, entry);
       }
     }
   }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  return [...counts.entries()].map(([name, e]) => [name, e.options, e.wordings.size]).sort((a, b) => b[1] - a[1]);
 }
 
 async function loadTemplateResponseTemplate(id) {
@@ -910,11 +914,11 @@ function renderTemplateResponses() {
   return h('div', {},
     h('section', { class: 'card' },
       h('h2', { class: 'card-title', text: 'Choose a template' }),
-      h('p', { class: 'muted', text: 'The response is added to every question that does not already have it. Questions, categories, criteria and their ids are kept exactly as they are, so remediation tips, scoring instructions, default comments, weights, scope and tags survive, and answers already recorded stay attached to their response.' }),
+      h('p', { class: 'muted', text: 'The response is added to every question that does not already have that exact response (same label and description), so different wording adds an extra option. Questions, categories, criteria and their ids are kept exactly as they are, so remediation tips, scoring instructions, default comments, weights, scope and tags survive, and answers already recorded stay attached to their response.' }),
       h('div', { class: 'field', style: 'margin-top:10px' }, select),
       t.template ? h('div', { style: 'margin-top:10px' },
         h('p', { class: 'muted small', text: (t.template.categories || []).length + ' categories · ' + questionCount + ' questions' }),
-        h('p', { class: 'muted small', text: 'Responses in use: ' + (labels.length ? labels.map(([name, n]) => name + ' (' + n + ')').join(', ') : 'none') }),
+        h('p', { class: 'muted small', text: 'Response options in use: ' + (labels.length ? labels.map(([name, n, wordings]) => name + ' (' + n + (wordings > 1 ? ', ' + wordings + ' wordings' : '') + ')').join(', ') : 'none') }),
         h('button', { class: 'link-btn', type: 'button', onclick: downloadTemplateBackup },
           t.backedUp ? 'Backup downloaded — download again' : 'Download a backup of this template first')) : ''),
 
