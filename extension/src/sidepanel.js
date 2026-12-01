@@ -671,7 +671,7 @@ const UTILITY_RENDERERS = {
 
 const PSA_OPTIONS = [
   { id: 'halo', name: 'Halo PSA', badge: 'HA', logo: '../icons/halo-psa-logo.png', status: 'ready', how: 'Runs entirely inside Halo: a ticket button, an integration and a runbook.' },
-  { id: 'autotask', name: 'Autotask PSA', badge: 'AT', logo: '../icons/autotask-logo.png', status: 'planned', how: 'Ticket fields and a webhook, relayed to ScalePad by a small Cloudflare Worker.' },
+  { id: 'autotask', name: 'Autotask PSA', badge: 'AT', logo: '../icons/autotask-logo.png', status: 'ready', how: 'Ticket fields and a webhook, relayed to ScalePad by a small Cloudflare Worker.' },
   { id: 'connectwise', name: 'ConnectWise PSA', badge: 'CW', logo: '../icons/connectwise-psa-logo.png', status: 'planned', how: 'Ticket custom fields and a callback, relayed to ScalePad by a small Cloudflare Worker.' },
 ];
 
@@ -758,6 +758,165 @@ async function psaHaloUninstall() {
   await psaHaloScan();
 }
 
+// --- Autotask: three ticket fields + a Cloudflare Worker that registers its own webhook ---
+
+function atState() {
+  if (!state.psaAt) state.psaAt = { status: null, loading: false, busy: false, error: null, form: { webUrl: 'https://ww2.autotask.net', worker: 'scalepad-cs-autotask' }, scan: null, roles: null, plan: null, result: null, health: null, removed: null, phase: '' };
+  return state.psaAt;
+}
+
+async function atInit() {
+  const a = atState();
+  if (a.status || a.loading) return;
+  a.loading = true;
+  const res = await send({ type: 'AT_SETUP_STATUS' });
+  a.loading = false;
+  a.status = res.ok ? res.data : { connected: false };
+  rerenderPsa();
+  if (a.status.connected) atScanRun();
+}
+
+async function atConnectRun() {
+  const a = atState();
+  const v = (id) => ($(id)?.value || '').trim();
+  const payload = { username: v('atUser'), secret: v('atSecret'), integrationCode: v('atCode'), webUrl: v('atWeb') || 'https://ww2.autotask.net', cfAccount: v('cfAccount'), cfToken: v('cfToken'), worker: v('cfWorker') || 'scalepad-cs-autotask' };
+  a.form = { ...a.form, username: payload.username, integrationCode: payload.integrationCode, webUrl: payload.webUrl, cfAccount: payload.cfAccount, worker: payload.worker };
+  const granted = await chrome.permissions.request({ origins: ['https://*.autotask.net/*', 'https://api.cloudflare.com/*', 'https://*.workers.dev/*'] }).catch(() => false);
+  if (!granted) { a.error = 'Chrome access to Autotask, Cloudflare and workers.dev is needed.'; return rerenderPsa(); }
+  a.busy = true; a.error = null; a.phase = 'Checking Autotask and Cloudflare…'; rerenderPsa();
+  const res = await send({ type: 'AT_SETUP_CONNECT', payload });
+  a.busy = false; a.phase = '';
+  if (!res.ok) { a.error = res.error; return rerenderPsa(); }
+  a.status = res.data;
+  await recordEvent('Connected Autotask for Send to Account Manager', res.data.zone);
+  rerenderPsa();
+  atScanRun();
+}
+
+async function atScanRun() {
+  const a = atState();
+  a.busy = true; a.error = null; a.plan = null; a.phase = 'Reading Autotask, Cloudflare and ScalePad CS…'; rerenderPsa();
+  const res = await send({ type: 'AT_SETUP_SCAN' });
+  a.busy = false; a.phase = '';
+  if (!res.ok) { a.error = res.error; return rerenderPsa(); }
+  a.scan = res.data;
+  a.roles = new Set(res.data.roles);
+  rerenderPsa();
+}
+
+async function atRun(dryRun) {
+  const a = atState();
+  if (!dryRun && !confirm('Set up Send to Account Manager for Autotask?\n\nThis creates up to three ticket fields in Autotask (Autotask cannot delete fields later, only switch them off), deploys the Worker "' + (a.form.worker || 'scalepad-cs-autotask') + '" to your Cloudflare account, and registers a ticket webhook.')) return;
+  a.busy = true; a.error = null; a.phase = dryRun ? 'Working out the changes…' : 'Setting up… deploying the Worker can take a minute.'; rerenderPsa();
+  const res = await send({ type: 'AT_SETUP_RUN', payload: { roles: [...a.roles], dryRun } });
+  a.busy = false; a.phase = '';
+  if (!res.ok) { a.error = res.error; return rerenderPsa(); }
+  if (dryRun) a.plan = res.data; else { a.result = res.data; a.plan = null; await recordEvent('Set up Send to Account Manager in Autotask', res.data.workerUrl); await atScanRun(); }
+  rerenderPsa();
+}
+
+async function atHealthRun() {
+  const a = atState();
+  a.busy = true; a.error = null; a.phase = 'Checking the Worker…'; rerenderPsa();
+  const res = await send({ type: 'AT_SETUP_HEALTH' });
+  a.busy = false; a.phase = '';
+  if (!res.ok) a.error = res.error; else a.health = res.data;
+  rerenderPsa();
+}
+
+async function atUninstallRun() {
+  const a = atState();
+  if (!confirm('Remove the Autotask setup this utility created?\n\nThe ticket webhook and the Cloudflare Worker are deleted. Autotask cannot delete ticket fields, so the fields it created are switched off instead. Tasks already in ScalePad CS stay.')) return;
+  a.busy = true; a.error = null; a.phase = 'Removing…'; rerenderPsa();
+  const res = await send({ type: 'AT_SETUP_UNINSTALL' });
+  a.busy = false; a.phase = '';
+  if (!res.ok) { a.error = res.error; return rerenderPsa(); }
+  a.removed = res.data; a.result = null;
+  atScanRun();
+}
+
+function renderPsaAutotask() {
+  const a = atState();
+  if (!a.status) queueMicrotask(atInit);
+  const connected = !!a.status?.connected;
+  const input = (id, label, type, value, placeholder, help) => h('div', { class: 'field' },
+    h('label', { class: 'field-label', for: id, text: label }),
+    h('input', { id, class: 'input', type, autocomplete: 'off', spellcheck: 'false', value: value || '', placeholder: placeholder || '' }),
+    help ? h('span', { class: 'field-help', text: help }) : '');
+
+  const before = h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Before you start (in Autotask)' }),
+    h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 0' },
+      h('li', { text: 'Admin › Account Settings & Users › Resources/Users (HR) › Security Levels: copy “API User (system) (API-only)”, name it “ScalePad CS API User (webhooks)”, tick Can create Webhooks (maximum 5).' }),
+      h('li', { text: 'Admin › Resources (Users) › New › New API User on that security level. Generate the key and secret, set the API Tracking Identifier to Custom (Internal Integration), and add every line of business that should use the button.' }),
+      h('li', { text: 'In Cloudflare: My Profile › API Tokens › Create Token › “Edit Cloudflare Workers” template, scoped to your account. Copy the token and your Account ID.' })));
+
+  const connectCard = h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: connected ? 'Autotask and Cloudflare connected' : 'Connect Autotask and Cloudflare' }),
+    connected
+      ? h('div', {}, h('p', { class: 'muted', text: 'Worker: ' + (a.scan?.workerUrl || a.status.workerUrl || a.status.worker) + ' · kept for this browser session only.' }),
+        h('div', { class: 'btn-row' },
+          h('button', { class: 'btn btn-secondary btn-sm', type: 'button', disabled: a.busy, onclick: atScanRun }, 'Check again'),
+          h('button', { class: 'link-btn', type: 'button', onclick: async () => { await send({ type: 'AT_SETUP_DISCONNECT' }); state.psaAt = null; rerenderPsa(); } }, 'Disconnect')))
+      : h('div', {},
+        input('atUser', 'Autotask API username (key)', 'text', a.form.username),
+        input('atSecret', 'Autotask API secret', 'password'),
+        input('atCode', 'API tracking identifier', 'text', a.form.integrationCode, '', 'The Tracking Identifier, not the integration name.'),
+        input('atWeb', 'Autotask web address', 'url', a.form.webUrl, 'https://ww2.autotask.net', 'Used for the link back to each ticket.'),
+        input('cfAccount', 'Cloudflare account ID', 'text', a.form.cfAccount),
+        input('cfToken', 'Cloudflare API token', 'password', '', '', 'Kept in memory for this browser session only.'),
+        input('cfWorker', 'Worker name', 'text', a.form.worker, 'scalepad-cs-autotask'),
+        h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: a.busy, onclick: atConnectRun }, a.busy ? 'Connecting…' : 'Connect')));
+
+  const s = a.scan;
+  const readiness = connected && s ? h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Readiness' }),
+    h('p', { class: 'muted small', text: 'Each task is created on the ScalePad CS client with the same name as the ticket’s Autotask company (exact match, then ignoring capitals).' }),
+    h('p', {}, h('strong', { text: s.pairing.paired + ' of ' + s.pairing.companies }), ' active Autotask companies match a ScalePad CS client.'),
+    s.pairing.unpaired.length ? h('details', { class: 'q-weights' }, h('summary', {}, s.pairing.unpaired.length + ' with no ScalePad CS client of that name'), h('p', { class: 'muted small', text: s.pairing.unpaired.slice(0, 60).join(' · ') })) : '',
+    h('p', { class: 'muted small', style: 'margin-top:8px', text: 'Already there: ' + ([s.existing.udfs.role && 'role field', s.existing.udfs.note && 'note field', s.existing.udfs.send && 'trigger field', s.existing.worker && 'Worker'].filter(Boolean).join(', ') || 'nothing yet') + '.' }),
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Roles in the dropdown' }),
+      h('div', { class: 'type-grid' }, ...s.roles.map((r) => {
+        const box = h('input', { type: 'checkbox' });
+        box.checked = a.roles.has(r);
+        box.addEventListener('change', () => { box.checked ? a.roles.add(r) : a.roles.delete(r); a.plan = null; });
+        return h('label', { class: 'toggle-chip' }, box, r);
+      })),
+      h('span', { class: 'field-help', text: 'Your ScalePad CS account-team roles. Values already in an existing dropdown are kept.' })),
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn btn-secondary', type: 'button', disabled: a.busy || !a.roles.size, onclick: () => atRun(true) }, 'Preview'),
+      h('button', { class: 'btn btn-primary', type: 'button', disabled: a.busy || !a.plan, onclick: () => atRun(false) }, 'Set up'),
+      s.existing.installedByUtility ? h('button', { class: 'btn btn-secondary', type: 'button', disabled: a.busy, onclick: atHealthRun }, 'Health check') : '',
+      s.existing.installedByUtility ? h('button', { class: 'btn btn-secondary', type: 'button', disabled: a.busy, onclick: atUninstallRun }, 'Uninstall') : '')) : '';
+
+  const box = (title, data) => h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'), h('div', {}, h('strong', { text: title }),
+    h('ul', { class: 'run-warnings' }, ...data.plan.map((x) => h('li', { text: x.step + ': ' + x.what }))),
+    ...(data.notes || []).map((n) => h('p', { class: 'muted small', text: n }))));
+  const flag = (v) => (v === true ? '✓' : v === false ? '✗' : String(v));
+  const healthBox = (hd) => hd ? h('div', { class: 'callout callout-info', style: 'display:block' }, h('strong', { text: 'Worker health' }),
+    h('p', { class: 'muted small', text: 'Secrets loaded: ' + flag(Object.values(hd.secrets || {}).every(Boolean)) + ' · Autotask: ' + flag(hd.autotaskOk) + ' · ScalePad: ' + flag(hd.scalepadOk) + (hd.match !== undefined ? ' · Client match: ' + (hd.match ? hd.match.label : 'none') : '') })) : '';
+
+  const after = a.result ? h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Finish in Autotask, then test' }),
+    h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 0' },
+      h('li', { text: 'Admin › Features & Settings › Service Desk (Tickets) › Ticket Categories: for each category that should use the button, Edit › Details › Sections & Fields, and make “' + 'Assign ScalePad CS task to”, “Note for Account Manager” and “Send to ScalePad CS” visible. Save & Close.' }),
+      h('li', { text: 'Open a ticket for a company that exists in both systems, set the role, write a note, set Send to ScalePad CS to Send, and save.' }),
+      h('li', { text: 'Within about a minute an Internal Only note from the API user confirms the task, and the trigger and note fields are cleared.' }),
+      h('li', { text: 'Check the client’s Tasks in ScalePad CS. Run Health check here if nothing happens.' }))) : '';
+
+  return h('div', {},
+    before, connectCard, readiness,
+    a.plan ? box('Preview: nothing has been changed yet', a.plan) : '',
+    a.result ? box('Set up complete', a.result) : '',
+    a.result ? healthBox(a.result.health) : '',
+    a.result?.setup ? h('p', { class: 'muted small', text: 'Webhook ' + (a.result.setup.webhookId || '?') + (a.result.setup.created ? ' created' : ' reused') + ' · trigger subscribed: ' + flag(a.result.setup.udfSubscribed) + ' · active: ' + flag(a.result.setup.active) }) : '',
+    healthBox(a.health),
+    after,
+    a.removed ? h('div', { class: 'callout callout-info', style: 'display:block' }, h('strong', { text: 'Removed' }), h('ul', { class: 'run-warnings' }, ...a.removed.done.map((d) => h('li', { text: d })), ...a.removed.errors.map((e) => h('li', { text: e })))) : '',
+    a.busy && a.phase ? h('p', { class: 'muted small', 'aria-live': 'polite', text: a.phase }) : '',
+    a.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: a.error })) : '');
+}
+
 function renderPsaSendToAm() {
   const p = psaState();
   const picker = h('section', { class: 'card' },
@@ -769,6 +928,7 @@ function renderPsaSendToAm() {
     }, makeLogo({ logo: o.logo, fallback: o.badge }),
     h('span', {}, h('strong', { text: o.name }), h('small', { text: o.how })),
     statusChip(o.status)))));
+  if (p.psa === 'autotask') return h('div', {}, picker, renderPsaAutotask());
   if (p.psa !== 'halo') return h('div', {}, picker);
   if (!p.status) queueMicrotask(psaHaloInit);
   const connected = !!p.status?.connected;

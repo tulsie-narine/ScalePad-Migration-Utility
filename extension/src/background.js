@@ -1,4 +1,4 @@
-importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js');
+importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js');
 
 const API_BASE = 'https://api.scalepad.com';
 const LMX_REQUEST_TIMEOUT_MS = 30000;
@@ -2250,6 +2250,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await listAccountItems(message.types || Object.keys(TEMPLATE_TYPES)) });
         case 'CLEANUP_DELETE_ACCOUNT_ITEMS':
           return sendResponse({ ok: true, data: await deleteAccountItems(message.items || []) });
+        case 'AT_SETUP_STATUS':
+          return sendResponse({ ok: true, data: await self.AtSetup.atStatus() });
+        case 'AT_SETUP_CONNECT':
+          return sendResponse({ ok: true, data: await self.AtSetup.atConnect(message.payload || {}) });
+        case 'AT_SETUP_DISCONNECT':
+          return sendResponse({ ok: true, data: await self.AtSetup.atDisconnect() });
+        case 'AT_SETUP_SCAN':
+          return sendResponse({ ok: true, data: await self.AtSetup.atScan() });
+        case 'AT_SETUP_RUN':
+          return sendResponse({ ok: true, data: await self.AtSetup.atSetup(message.payload || {}) });
+        case 'AT_SETUP_HEALTH':
+          return sendResponse({ ok: true, data: await self.AtSetup.atHealth() });
+        case 'AT_SETUP_UNINSTALL':
+          return sendResponse({ ok: true, data: await self.AtSetup.atUninstall() });
         case 'HALO_SETUP_STATUS':
           return sendResponse({ ok: true, data: await self.HaloSetup.haloStatus() });
         case 'HALO_SETUP_CONNECT':

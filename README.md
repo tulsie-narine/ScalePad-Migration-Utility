@@ -326,7 +326,17 @@ Sets up a button in your PSA. A technician clicks **Send to Account Manager** on
 5. Test on one ticket, then check the runbook's **Log** in Halo and the client's **Tasks** in ScalePad CS. If the log shows a 401 at the client lookup, paste the ScalePad API key into the ScalePad API integration in Halo once.
 6. **Uninstall** removes everything the utility created, and takes the field and button back off the ticket types and workflows it changed.
 
-The ScalePad API key in Settings must belong to the ScalePad account that holds these clients. **Autotask** and **ConnectWise PSA** are coming next; they use a small Cloudflare Worker to relay the ticket to ScalePad.
+**Autotask PSA** (available). Autotask can't call ScalePad itself, so the utility deploys a small Cloudflare Worker to your Cloudflare account that receives the ticket webhook and creates the task.
+
+1. In Autotask, create a security level from **API User (system)** with **Can create webhooks** allowed, then an **API user** on it (Admin › Resources › New › New API User). Generate the key and secret, and set the tracking identifier to **Custom (Internal Integration)**.
+2. In Cloudflare, create an API token from the **Edit Cloudflare Workers** template (My Profile › API Tokens), and note your account ID.
+3. In the utility, pick **Autotask PSA**, enter the API username, secret, tracking identifier, your Autotask web address, the Cloudflare account ID and token, and a Worker name, then **Connect** (kept for this browser session only).
+4. Check **Readiness**: how many Autotask companies match a ScalePad CS client by name, which fields already exist (reused; Autotask can't delete fields), the roles for the dropdown, and whether the Worker already exists.
+5. **Preview**, then **Set up**. The utility creates the ticket fields **Send to ScalePad CS**, **Assign ScalePad CS task to** and **Note for Account Manager** (or adds missing roles to the existing ones), deploys the Worker with its settings, checks it can reach Autotask and ScalePad, and registers the signed ticket webhook.
+6. In Autotask, show the three fields on each ticket category that should have them. Then set **Send to ScalePad CS** to **Send** on a ticket and save: the Worker creates the task, clears the field and adds an internal note to the ticket saying which task it made.
+7. **Uninstall** deletes the webhook and the Worker and switches off the fields the utility created.
+
+The ScalePad API key in Settings must belong to the ScalePad account that holds these clients. **ConnectWise PSA** is coming next.
 
 ### Template response types
 
