@@ -468,7 +468,12 @@ function echoCriterion(criterion) {
 function planTemplateResponse(template, options) {
   const { labelEnum, description, defaultPublicComment, defaultInternalComment, labelTypeEnum } = options;
   if (!labelEnum) throw new Error('A response label is required.');
-  const stats = { categories: 0, questions: 0, added: 0, alreadyPresent: 0, labelTypes: [] };
+  const stats = { categories: 0, questions: 0, added: 0, addedAlongside: 0, alreadyPresent: 0, labelTypes: [] };
+  // A question may hold the same label more than once (e.g. two Acceptable Risk options with
+  // different wording), so only an identical label + description counts as already present.
+  // That keeps re-runs from stacking copies while still allowing a deliberate extra option.
+  const sameText = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  const newDescription = description || labelEnum;
   const labelTypes = new Set();
   const categories = (template.categories || []).map((category) => {
     stats.categories++;
@@ -483,10 +488,11 @@ function planTemplateResponse(template, options) {
         stats.questions++;
         if (question.criterion_label_type_enum) labelTypes.add(question.criterion_label_type_enum);
         const criteria = (question.criteria || []).map(echoCriterion);
-        if (criteria.some((c) => c.label_enum === labelEnum)) {
+        if (criteria.some((c) => c.label_enum === labelEnum && sameText(c.description, newDescription))) {
           stats.alreadyPresent++;
         } else {
-          const added = { assessment_template_criterion_id: null, label_enum: labelEnum, description: description || labelEnum };
+          if (criteria.some((c) => c.label_enum === labelEnum)) stats.addedAlongside++;
+          const added = { assessment_template_criterion_id: null, label_enum: labelEnum, description: newDescription };
           if (defaultPublicComment) added.default_public_comment = defaultPublicComment;
           if (defaultInternalComment) added.default_internal_comment = defaultInternalComment;
           criteria.push(added);

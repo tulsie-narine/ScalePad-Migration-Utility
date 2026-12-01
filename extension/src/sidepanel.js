@@ -853,8 +853,8 @@ async function applyTemplateResponse() {
 
 /**
  * ScalePad's response labels are a closed vocabulary per label type, so this is a choice, not
- * free text. Labels the template already uses are shown but disabled: adding one again would
- * be a no-op, and seeing them explains why the list is short.
+ * free text. A question can carry the same label more than once (two Acceptable Risk options
+ * with different wording), so labels already in the template stay selectable and are marked.
  */
 function labelPicker(t) {
   const options = t.choices?.options || [];
@@ -862,19 +862,20 @@ function labelPicker(t) {
   select.appendChild(h('option', { value: '', text: options.length ? 'Select a response…' : 'No responses available' }));
   for (const option of options) {
     select.appendChild(h('option', {
-      value: option.labelEnum, disabled: option.alreadyUsed,
-      text: option.display + (option.alreadyUsed ? ' — already in this template' : ''),
+      value: option.labelEnum,
+      text: option.display + (option.alreadyUsed ? ' — in use, adds another option' : ''),
     }));
   }
   select.value = t.label;
   select.addEventListener('change', () => { t.label = select.value; t.preview = null; rerenderTemplateResponses(); });
-  const free = options.filter((o) => !o.alreadyUsed).length;
+  const picked = options.find((o) => o.labelEnum === t.label);
   return h('div', { class: 'field' },
     h('label', { class: 'field-label', text: 'Response to add' }), select,
-    h('span', { class: 'field-help', text: options.length
-      ? 'ScalePad defines these for the ' + (t.choices.labelTypes.join(', ') || 'default') + ' label set. '
-        + (free ? free + ' of ' + options.length + ' are not yet in this template.' : 'This template already uses all of them.')
-      : 'Could not read the available responses from ScalePad.' }));
+    h('span', { class: 'field-help', text: !options.length
+      ? 'Could not read the available responses from ScalePad.'
+      : picked?.alreadyUsed
+        ? 'This template already uses ' + picked.display + '. Give this one a different description and it’s added as an extra option next to the existing one.'
+        : 'ScalePad defines these for the ' + (t.choices.labelTypes.join(', ') || 'default') + ' label set. A label already in use can be added again with different wording.' }));
 }
 
 function renderTemplateResponses() {
@@ -930,7 +931,8 @@ function renderTemplateResponses() {
     t.preview ? h('div', { class: 'callout callout-info', style: 'display:block' }, icon('alert'),
       h('div', {},
         h('strong', { text: 'Would add "' + t.label.trim() + '" to ' + t.preview.added + ' of ' + t.preview.questions + ' questions' }),
-        h('p', { class: 'muted small', text: t.preview.alreadyPresent + ' question(s) already have it and are left alone. Label types in this template: ' + (t.preview.labelTypes.join(', ') || 'none') + '.' }),
+        t.preview.addedAlongside ? h('p', { class: 'muted small', text: t.preview.addedAlongside + ' of these already have a "' + t.label.trim() + '" option with different wording; this one is added next to it.' }) : '',
+        h('p', { class: 'muted small', text: t.preview.alreadyPresent + ' question(s) already have this exact response (same label and description) and are left alone. Label types in this template: ' + (t.preview.labelTypes.join(', ') || 'none') + '.' }),
         t.backedUp ? '' : h('p', { class: 'muted small', text: 'No backup downloaded yet.' }))) : '',
 
     t.done ? h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'),
