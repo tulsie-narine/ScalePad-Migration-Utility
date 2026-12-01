@@ -670,9 +670,9 @@ const UTILITY_RENDERERS = {
 // as a ScalePad CS task. Halo is built; Autotask and ConnectWise follow (they need a Cloudflare Worker).
 
 const PSA_OPTIONS = [
-  { id: 'halo', name: 'Halo PSA', badge: 'HA', status: 'ready', how: 'Runs entirely inside Halo: a ticket button, an integration and a runbook.' },
-  { id: 'autotask', name: 'Autotask PSA', badge: 'AT', status: 'planned', how: 'Ticket fields and a webhook, relayed to ScalePad by a small Cloudflare Worker.' },
-  { id: 'connectwise', name: 'ConnectWise PSA', badge: 'CW', status: 'planned', how: 'Ticket custom fields and a callback, relayed to ScalePad by a small Cloudflare Worker.' },
+  { id: 'halo', name: 'Halo PSA', badge: 'HA', logo: '../icons/halo-psa-logo.png', status: 'ready', how: 'Runs entirely inside Halo: a ticket button, an integration and a runbook.' },
+  { id: 'autotask', name: 'Autotask PSA', badge: 'AT', logo: '../icons/autotask-logo.png', status: 'planned', how: 'Ticket fields and a webhook, relayed to ScalePad by a small Cloudflare Worker.' },
+  { id: 'connectwise', name: 'ConnectWise PSA', badge: 'CW', logo: '../icons/connectwise-psa-logo.png', status: 'planned', how: 'Ticket custom fields and a callback, relayed to ScalePad by a small Cloudflare Worker.' },
 ];
 
 function psaState() {
@@ -766,7 +766,7 @@ function renderPsaSendToAm() {
     h('div', { class: 'client-list', style: 'margin-top:10px' }, ...PSA_OPTIONS.map((o) => h('button', {
       class: 'source-card' + (p.psa === o.id ? ' is-detected' : ''), type: 'button', disabled: o.status !== 'ready',
       onclick: () => { p.psa = o.id; rerenderPsa(); },
-    }, h('span', { class: 'logo', style: 'display:grid;place-items:center;font-weight:700;background:#0A1C2B;color:#fff;border-radius:10px;width:40px;height:40px', text: o.badge }),
+    }, makeLogo({ logo: o.logo, fallback: o.badge }),
     h('span', {}, h('strong', { text: o.name }), h('small', { text: o.how })),
     statusChip(o.status)))));
   if (p.psa !== 'halo') return h('div', {}, picker);
