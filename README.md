@@ -52,12 +52,14 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **Vanta** | ControlMap | Controls, evidence and files, policies, risks, vendors | 🧪 In progress |
 | **Drata** | ControlMap | Controls with readiness, policies with text, evidence and files, risks, vendors | 🧪 In progress |
 
-It also includes five **ScalePad utilities**: Tenant migration, Client clean up, Template response types, ControlMap tenant migration and ControlMap workstream sync.
+It also includes six **ScalePad utilities**: ScalePad CS tenant migration, Client clean up, Template response types, Send to Account Manager, ControlMap tenant migration and ControlMap workstream sync.
+
+Every tool has an in-app guide at the top of its page and a **?** button that opens all of its guides: setup steps, what to expect, warnings and fixes.
 
 **Why it's different**
 
 - **Nothing to export.** It reads your data through the app you're already signed in to, right in the browser.
-- **Safe to run again.** It remembers what it already moved, so a second run fixes gaps instead of creating duplicates.
+- **Safe to run again.** It remembers what it already moved, so a second run fixes gaps instead of creating duplicates. (Some tools remember this only in the browser that ran them: see [Running from more than one computer](#checking-results-and-fixing-issues).)
 - **Clear results.** Every run ends with a plain-language summary of what moved and what needs a look.
 
 ---
@@ -99,7 +101,7 @@ Open **Settings** (the gear at the bottom of the side rail).
 1. **Connect ScalePad CS.** Paste your ScalePad API key and click **Save & Test**. A green tick confirms the connection.
    - Don't have a key? An account admin can create one in ScalePad. It needs read and write access to Lifecycle Manager (ScalePad CS).
    - The key is stored only in this browser and is sent only to `api.scalepad.com`.
-2. **Choose the default assigned user.** Each migrated item keeps its owner: the person who owns, created or evaluated it in the source is matched to a ScalePad user by email, then by name. This user is used only when there is no match.
+2. **Choose the default assigned user.** Each migrated item keeps its owner when a matching ScalePad user exists (page migrations match by full name; tenant migrations by email, then name). This user is used only when there is no match.
 3. **Allow source access.** The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.
 4. **Arrange the sources (optional).** On the home screen, click **Reorder** next to *Migrate from*, then drag the sources or use the arrows. The order is saved in this browser, applies to the side rail too, and is included in backups. **Reset** restores the default order.
 
@@ -128,16 +130,16 @@ The utility reads the templates from your current tool and shows them in a list.
 
 ### Step 2: Migrate client data
 
-1. Click **Load** to read your clients and ScalePad CS clients. They're **matched automatically** by name, or by ConnectWise ID for Propel.
+1. Your clients and ScalePad CS clients load by themselves and are **matched automatically** by name (Propel tries the ConnectWise ID first).
 2. For any client marked **Needs match**, type in its **Search ScalePad CS clients…** box and click the right one, or choose **Skip — don't migrate**. Use **Change** to correct an automatic match.
 3. Use **Filters** to narrow the list:
-   - **Ready to migrate:** active clients assessed in the last 12 months that have a roadmap.
-   - **Last audit / review:** any time, the last 3, 6 or 12 months, or never.
+   - **Ready to migrate:** active clients assessed in the last 12 months that have a roadmap. It only shows clients whose roadmap has been counted, so click **Count roadmap items** first (MyITProcess always needs this).
+   - **Last audit / review:** any time, the last 3, 6 or 12 months, the last 2 years, not in 12+ months, or never.
    - **Roadmap:** has items or empty. Click **Count roadmap items** for exact counts.
    - **Strategic Advisor:** show only one vCIO's clients.
    - **Include incomplete** audits or reviews. These come across with the answers so far and stay open in ScalePad CS.
 4. Tick **Assessments** and/or **Roadmap** for each client (or **Select all**).
-5. Click **Dry run** first if you want to see what would happen. It makes the same reads as a real run but writes nothing, then shows per client how many items would be **created**, **updated** or **skipped** as already migrated, along with any templates that would be created and any client with no match or no audits in range. Export it as CSV to check before committing. Your selection is kept, so **Migrate** follows straight on.
+5. Click **Dry run** first if you want to see what would happen. It makes the same reads as a real run but writes nothing, then shows per client how many items would be **created**, **updated** or **skipped** as already migrated, along with any initiative templates that would be created and any client with no match or no audits in range. Export it as CSV to check before committing. Your selection is kept, so **Migrate** follows straight on.
 6. Click **Migrate**.
 
 <br clear="right">
@@ -146,10 +148,16 @@ The utility reads the templates from your current tool and shows them in a list.
 
 | From your current tool | Becomes in ScalePad CS |
 | --- | --- |
-| Audit, review or report | An **assessment** with every answer, comments as internal notes, and a summary of who did it and when |
-| Roadmap project, recommendation or plan item | An **initiative** with status, priority, budget, recurring costs and schedule |
-| A finding linked to roadmap work | The assessment question **linked** to that initiative |
-| Strategic Advisor / vCIO | The initiative **owner**, when a matching ScalePad user exists (otherwise the evaluating user from Settings) |
+| Audit, review or report | An **assessment** with every answer, its comments, and a summary of who did it and when |
+| Roadmap project, recommendation or plan item | An **initiative** with status, priority, budget, recurring costs (Propel and MyITProcess) and schedule |
+| A finding linked to roadmap work (Propel and MyITProcess) | The assessment question **linked** to that initiative |
+| Strategic Advisor / vCIO | The initiative **owner**, when a matching ScalePad user exists (otherwise the default assigned user from Settings) |
+
+**Good to know**
+
+- Re-running skips items already migrated, so later edits in the source don't come across. Only problem items and still-open audits are redone.
+- If this browser has no record of a migration, an initiative with the same name on the client is updated instead of duplicated, including one someone created by hand.
+- Long text is trimmed: titles to 200 characters, comments and summaries to 1,000, scoring instructions to 2,500. Dates older than ScalePad accepts move to the earliest quarter it allows.
 
 ---
 
@@ -158,8 +166,8 @@ The utility reads the templates from your current tool and shows them in a list.
 <a id="propel-your-msp"></a>
 ### Propel Your MSP
 
-1. Sign in to Propel at `app.propelyourmsp.com` in the current tab.
-2. Open the utility and click **Propel Your MSP**. Allow access when Chrome asks.
+1. Open the utility and click **Propel Your MSP**, then **Allow Page Access**.
+2. Click **Open Propel** and sign in at `app.propelyourmsp.com` in this tab.
 3. **Step 1:** the Questionnaires tab lists your Production questionnaires first. Tick and create. The Project templates tab turns project templates into **initiative templates**, including costs, recurring agreements and business value.
 4. **Step 2:** load companies, match them, filter and migrate.
 
@@ -168,7 +176,9 @@ The utility reads the templates from your current tool and shows them in a list.
 - Pass / Fail / N/A answers map to Satisfactory / At risk / Not applicable.
 - Question weights follow Propel's points.
 - Choose the audit range per client: latest per questionnaire, the last 1 to 12 months, or all.
-- A failed question linked to a Propel project is linked to the migrated initiative.
+- Any answer tied to a Propel project is linked to that project's migrated initiative, so tick **Roadmap** too.
+- Answers recorded per site merge into one (the worst wins). Critical priority becomes High.
+- Projects are scheduled by month from their expected start; ones with no start date stay unscheduled.
 
 <a id="myitprocess"></a>
 ### MyITProcess
@@ -178,7 +188,7 @@ The utility reads the templates from your current tool and shows them in a list.
 1. Sign in to MyITProcess at `new.live.myitprocess.com`. Any page works.
 2. Open the utility and click **MyITProcess**.
 3. **Step 1:** your **review templates** are found automatically (a template is the set of standards sections a review uses). Tick and create.
-4. **Step 2:** load clients, match, filter and migrate. Reviews become assessments; Strategy **recommendations** become initiatives.
+4. **Step 2:** match, filter and migrate. Reviews become assessments (questions weighted equally); Strategy **recommendations** become initiatives owned by the client's vCIO. **Latest review** brings only the client's newest review; pick a month range for more.
 
 **Answer mapping**
 
@@ -188,8 +198,9 @@ The utility reads the templates from your current tool and shows them in a list.
 | Marginal | Needs attention |
 | Vulnerable | At risk |
 | N/A | Not applicable |
+| No vCIO rating: engineer Yes / No / N/A | Satisfactory / At risk / Not applicable |
 
-When a question has no vCIO rating, the engineer's Yes / No / N/A is used. Engineer and vCIO comments are kept as internal notes.
+Engineer and vCIO comments are kept as internal notes. A recommendation's budget becomes a one-time or recurring cost and its budget month sets the schedule; archived recommendations are skipped. Recommendations linked to review findings are linked to the migrated initiatives. Reviews that were never started don't come across.
 
 <br clear="right">
 
@@ -197,9 +208,9 @@ When a question has no vCIO rating, the engineer's Yes / No / N/A is used. Engin
 ### Strategy Overview
 
 1. Sign in to Strategy Overview at `app.us.strategyoverview.com`.
-2. Open the utility, click **Strategy Overview** and allow access. Then **reload the Strategy Overview tab once** so the utility can see your session.
+2. Open the utility, click **Strategy Overview** and allow access. The panel retries by itself if the session isn't ready; if no data appears, reload the Strategy Overview tab once.
 3. **Step 1:** your **strategy templates** are built from the newest report that uses each one. Health weights carry across.
-4. **Step 2:** load companies, match and migrate. Each report becomes an assessment. The roadmap includes the latest report's **IT Plan** items and your **Initiatives**.
+4. **Step 2:** match and migrate. The newest report per template becomes an assessment (choose a range for older ones). The roadmap includes the latest report's **IT Plan** items and your **Initiatives**.
 
 **Grade mapping**
 
@@ -212,7 +223,7 @@ When a question has no vCIO rating, the engineer's Yes / No / N/A is used. Engin
 | In Progress | Satisfactory when green, otherwise Needs attention |
 | Question / Hidden | Left unanswered |
 
-IT Plan items are scheduled from their dates, budget month, or Year › Quarter position. Placeholder years like "202X" stay unscheduled.
+IT Plan items are scheduled from their dates, budget month, or Year › Quarter position. Placeholder years like "202X" stay unscheduled. Initiatives-module items get a budget but no schedule. Every initiative is owned by whoever prepared the latest report. Every report comes across as a completed assessment, so **Active only** and **Include incomplete** have no effect here.
 
 ### Vanta → ControlMap
 
@@ -221,18 +232,20 @@ IT Plan items are scheduled from their dates, budget month, or Year › Quarter 
 Unlike the other sources, Vanta is read through its API rather than its web pages, into one ControlMap client.
 
 1. **Create a Vanta app.** In Vanta, open **Settings → Developer Console** (you need to be a Vanta admin). Create an application for this migration only, with the read-only scope `vanta-api.all:read`.
-2. **Connect.** On the Vanta page in the panel, choose the region, paste the client ID and secret, and click **Connect Vanta**. Chrome asks for access to `api.vanta.com`. The secret is kept in memory for this browser session only. Vanta allows one active login per app, so don't reuse an app another tool depends on, and delete it in Vanta when you're done.
+2. **Connect.** On the Vanta page in the panel, choose the region, paste the client ID and secret, and click **Connect Vanta**. Chrome asks for access to `api.vanta.com` (or `api.vanta-gov.com`). The secret is kept in memory for this browser session only. Vanta allows one active login per app, so don't reuse an app another tool depends on, and delete it in Vanta when you're done.
 3. **Choose.** Pick the ControlMap client, the Vanta frameworks, and what to bring: controls, policies, evidence & files, risks, vendors. New controls need a control set and family, which must already exist in ControlMap.
 4. **Check readiness, Dry run, then Migrate.** Vanta allows about 50 requests a minute, so a large account takes several minutes.
 
 | Vanta | Becomes in ControlMap | Notes |
 |---|---|---|
-| Controls (custom, plus Vanta's standard controls if you include them) | Controls linked to the framework's requirements | Matched to existing controls by code or name first. Owner by email. Type defaults to Preventive. |
+| Controls: all custom controls, plus Vanta's library controls in the chosen frameworks (on by default) | Controls linked to the framework's requirements | Matched to existing controls by code or name first. Owner by email. Type defaults to Preventive. |
 | Documents and their files | Evidence, linked to its controls, with the files attached | Files up to 10 MB upload directly; larger ones use an upload link. Deleted uploads are skipped. |
-| Policies | Policy outline with a link back to Vanta | Vanta's API has no policy text or approvals; new policies start In Review. |
-| Risk scenarios | Risks with likelihood, impact, category and owner, linked to controls | Treatment and residual scores go into the description: ControlMap can't set them by API. |
-| Vendors | Vendors with description, contact, risk level and website link | Names over 45 characters are shortened; the full name is kept in the description. |
+| Policies | Policy outline with the last approval date and a link back to Vanta | Vanta's API has no policy text or approval history; new policies start In Review. |
+| Risk scenarios | Risks with category and owner, linked to controls; likelihood and impact when they're 1–5 | Treatment and residual scores go into the description: ControlMap can't set them by API. |
+| Vendors | Vendors with description and website link; risk level when ControlMap has a matching option; contact when name and email are 45 characters or fewer | Names over 45 characters are shortened; the full name is kept in the description. |
 | *(optional)* Test and document results | Estimated control status | Off by default, and labelled as an estimate. |
+
+Evidence and risks link to their controls only when Controls are migrated in the same run. Evidence and risks are remembered only in this browser, so import a backup before re-running on another computer.
 
 Not migrated: frameworks (enable them on the ControlMap client first), people, assets, Vanta's automated tests and integrations, audits, Trust Center and questionnaires.
 
@@ -250,11 +263,13 @@ Like Vanta, Drata is read through its API into one ControlMap client, using the 
 | Drata | Becomes in ControlMap | Notes |
 |---|---|---|
 | Controls in the chosen frameworks (or every active control, if you include them) | Controls linked to the framework's requirements | Matched to existing controls by code or name first. Owner by email. Activity, question and rationale go into the implementation notes. |
-| Control readiness | Control status | On by default: ready → Implemented; some passing tests or valid evidence → Partially Implemented; otherwise Not Implemented. |
+| Control readiness | Control status | On by default: ready → Implemented; some passing tests or valid evidence → Partially Implemented; otherwise Not Implemented. Set on Migrate; Dry run doesn't preview it. |
 | Policies | Policies with their text (split into sections at headings), owner and linked controls | New policies start In Review; Drata's approval history stays in Drata. |
-| Evidence and its artifacts | Evidence linked to its controls, with files attached and link artifacts added as links | Automated test results have no file and are skipped. |
+| Evidence and its artifacts (whole workspace) | Evidence linked to its controls, with files attached and link artifacts added as links | Automated test results have no file and are skipped. |
 | Risks | Risks with impact, likelihood, category and owner, linked to controls | Treatment and residual scores go into the description. Scores above 5 (larger risk matrices) go into the description too. |
 | Vendors | Vendors with description, contact, risk level and website link | Names over 45 characters are shortened; the full name is kept in the description. |
+
+Policies, evidence and risks link to their controls only when Controls are migrated in the same run. Evidence and risks are remembered only in this browser, so import a backup before re-running on another computer.
 
 Not migrated: frameworks (enable them on the ControlMap client first), personnel and compliance checks, devices, assets, monitoring test logic, audits, vendor documents.
 
@@ -282,22 +297,24 @@ Open them from **ScalePad utilities** on the home screen, or the wrench in the s
 
 > **Adding one:** give it a `product` in `extension/src/sources.js` matching an id in `SCALEPAD_PRODUCTS`, and it appears under that heading with the right accent. Products with no utilities draw no heading, and anything untagged falls under **Other**.
 
-### Tenant migration
+### ScalePad CS tenant migration
 
-Copies a ScalePad tenant's setup and client data into another tenant.
+Copies a ScalePad CS tenant's setup and client data into another tenant. If the key belongs to the same tenant, client data is cloned within it and account setup is skipped.
 
 | Copied | What comes with it |
 |---|---|
-| **Account setup** (once per run) | Tags, custom initiative statuses and labels, goal outcomes, meeting types, and your own meeting, task, initiative, goal, roadmap, agreement and deliverable templates. Anything that already exists with the same name is reused. |
+| **Account setup** (once per run) | Tags, custom initiative statuses and labels, goal outcomes, meeting types, and your own meeting, task, initiative, goal, roadmap, agreement and deliverable templates. Assessment templates come across as needed with assessments. Anything that already exists with the same name is reused. |
 | **Client data** | Initiatives (budget, schedule, status, owner), goals, notes, assessments, meetings (attendees, completion), tasks (assignees, completion, pin), manual agreements and their line items, deliverables rebuilt from their template, client tags |
 | **Links** | Goal → initiative; meeting → initiative, goal and note; task → initiative, goal and meeting; initiative tags, external links, files and linked assessment findings |
 
-Not copied: clients, contacts, users, hardware, PSA-synced agreements, tickets and quotes. These come from each tenant's own integrations, and the utility matches against them instead.
+Not copied: clients, contacts, users, hardware, PSA-synced agreements, tickets and quotes. These come from each tenant's own integrations, and the utility matches against them instead. Also left behind: deliverables with no matching template, devices on agreements, and meeting contacts the destination doesn't have. Assessment comments are trimmed to 1,000 characters.
 
-1. Paste the **source tenant's API key**. It's kept only for this browser session.
-2. Choose the account setup and client data to copy, then pick each source client and its destination client.
-3. Check the user matching. Owners, assignees, creators and evaluators are matched by email, then by name; the **default assigned user** covers anyone without a match.
-4. Run. Items already copied are remembered and skipped next time.
+1. Paste the **source tenant's API key** and click **Connect Source**. It's kept only for this browser session.
+2. Choose the account setup, the client data and the default assigned user.
+3. Check the user matching. Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it); the **default assigned user** covers anyone without a match.
+4. Pair each source client with its destination client and click **Migrate**. There's no dry run, so start with one client.
+
+Items already copied are remembered **in this browser** and skipped next time. Import a backup before re-running on another computer, or records are created again.
 
 <br clear="right">
 
@@ -307,15 +324,15 @@ Not copied: clients, contacts, users, hardware, PSA-synced agreements, tickets a
 
 Removes data you no longer want. Handy after a test migration.
 
-- **Client data:** choose record types (action items, notes, assessments, initiatives and more) and clients, then **Preview Counts** to see exactly what would be removed.
-- **Templates & tags:** remove your own assessment, initiative, roadmap, goal, task, deliverable or agreement templates and tags. ScalePad's built-in templates are never listed.
-- ⚠️ **Deletion is permanent.** You must tick the acknowledgement and type `DELETE` to confirm.
+- **Client data:** choose record types (action items, notes, assessments, deliverables, meetings, contracts, goals, initiatives) and clients, then **Preview Counts** to see exactly what would be removed. A run can be paused and its results exported as CSV.
+- **Templates & tags:** click **Load Items**, select your own assessment, initiative, roadmap, goal, task, deliverable or agreement templates and tags, then **Review**. ScalePad's built-in templates are never listed. ScalePad may refuse to delete a template that's in use.
+- ⚠️ **Deletion is permanent.** You must tick the acknowledgement, type `DELETE` and click **Delete Permanently**.
 
 <br clear="right">
 
 ### Send to Account Manager (PSA ticket → ScalePad CS task)
 
-Sets up a button in your PSA. A technician clicks **Send to Account Manager** on a ticket, writes a note and picks a role, and the ticket becomes a ScalePad CS task on the **matching client**, assigned to the person in that role on the client's account team. The client is matched by name every time (the ticket's PSA client → the ScalePad CS client with the same name), so each task lands on the right client; nothing is tied to one fixed client.
+Sets up a button in your PSA. A technician clicks **Send to Account Manager** on a ticket, writes a note and picks a role, and the ticket becomes a ScalePad CS task on the **matching client**, assigned to the person in that role on the client's account team. The client is matched by name every time (the ticket's PSA client → the ScalePad CS client with the same name): Halo needs the exact name; Autotask tries the exact name, then ignores capitals. Each task lands on its own client; nothing is tied to one fixed client.
 
 **Halo PSA** (available). Everything runs inside Halo.
 
@@ -324,7 +341,7 @@ Sets up a button in your PSA. A technician clicks **Send to Account Manager** on
 3. Check **Readiness**: how many Halo clients match a ScalePad CS client by name, names that differ only in capitals or spacing (rename one side so they pair), what's already set up in Halo (reused, never duplicated), the roles for the dropdown (your ScalePad CS account-team roles, spelled exactly), and which ticket types and workflows get the button.
 4. **Preview**, then **Set up**. The utility creates the role field, adds it to the chosen ticket types, creates the button and allows it on the chosen workflows, adds the ScalePad API integration (with the key from Settings) and its three methods, the runbook, and the trigger that starts the runbook when the button is used. Ticket types and workflows are saved before they're changed.
 5. Test on one ticket, then check the runbook's **Log** in Halo and the client's **Tasks** in ScalePad CS. If the log shows a 401 at the client lookup, paste the ScalePad API key into the ScalePad API integration in Halo once.
-6. **Uninstall** removes everything the utility created, and takes the field and button back off the ticket types and workflows it changed.
+6. **Uninstall** (in the browser that ran setup) removes what the utility created, and takes the field and button back off the ticket types and workflows it changed. Anything that existed before, including roles added to an existing dropdown, is left in place.
 
 **Autotask PSA** (available). Autotask can't call ScalePad itself, so the utility deploys a small Cloudflare Worker to your Cloudflare account that receives the ticket webhook and creates the task.
 
@@ -334,7 +351,7 @@ Sets up a button in your PSA. A technician clicks **Send to Account Manager** on
 4. Check **Readiness**: how many Autotask companies match a ScalePad CS client by name, which fields already exist (reused; Autotask can't delete fields), the roles for the dropdown, and whether the Worker already exists.
 5. **Preview**, then **Set up**. The utility creates the ticket fields **Send to ScalePad CS**, **Assign ScalePad CS task to** and **Note for Account Manager** (or adds missing roles to the existing ones), deploys the Worker with its settings, checks it can reach Autotask and ScalePad, and registers the signed ticket webhook.
 6. In Autotask, show the three fields on each ticket category that should have them. Then set **Send to ScalePad CS** to **Send** on a ticket and save: the Worker creates the task, clears the field and adds an internal note to the ticket saying which task it made.
-7. **Uninstall** deletes the webhook and the Worker and switches off the fields the utility created.
+7. **Uninstall** (in the browser that ran setup) deletes the webhook and the Worker and switches off the fields the utility created. A ticket sent with no role picked goes to the Account Manager.
 
 The ScalePad API key in Settings must belong to the ScalePad account that holds these clients. **ConnectWise PSA** is coming next.
 
@@ -345,13 +362,13 @@ Adds a response type (for example **Needs attention**) to an assessment template
 The template is read from ScalePad CS and written back with its own content: every category, question and response keeps its identifier, so remediation tips, scoring instructions, default comments, weights, scope, tags and custom wording are unchanged, and answers already recorded against each response stay attached to it. Only the new response is added, and only to questions that don't already have it.
 
 1. Pick the template. The panel shows its size and the responses already in use.
-2. **Download a backup** of the template as JSON.
+2. **Download a backup** of the template as JSON (optional; restoring from it is manual).
 3. Pick the **response to add** from the list, and write a description plus optional default comments.
 4. **Preview** to see how many questions would change, then **Add response type**.
 
-> **Responses are a fixed set, not free text.** ScalePad defines the available responses per label type, and a template can only use responses from its own type. The **Multi Response** set is Satisfactory, Needs Attention, At Risk, Acceptable Risk, Unknown and Not Applicable; **Yes/No/Partial** and **Yes/No** templates have their own. The picker shows the set your template uses and greys out the ones it already has, so a template using four of the six Multi Response labels can add the remaining two and no others. You can word the response however you like in the description — the label itself is ScalePad's.
+> **Responses are a fixed set, not free text.** ScalePad defines the available responses per label type, and a template can only use responses from its own type. The **Multi Response** set is Satisfactory, Needs Attention, At Risk, Acceptable Risk, Unknown and Not Applicable; **Yes/No/Partial** and **Yes/No** templates have their own. The picker shows the set your template allows and marks the ones it already uses as **in use**; adding one of those again, with a different description, creates a second option on those questions. You can word the response however you like in the description — the label itself is ScalePad's.
 
-Run it again any time: questions that already have the response are left alone.
+Run it again any time: questions that already have the same response and description are left alone.
 
 ### ControlMap tenant migration
 
@@ -359,16 +376,16 @@ Copies a client's compliance content from one ControlMap tenant into another. Pa
 
 **Copied today:** controls, policies, procedures, governance and assessment answers.
 
-1. Paste the **source tenant API key**. It is kept for this browser session only; the destination is the tenant whose key is in Settings.
-2. Pair the **source client** with the **destination client**. Every ControlMap record belongs to a client, so a run copies one client into one.
-3. **Check readiness.** This reads both tenants and reports what the destination is missing. It writes nothing.
+1. Paste the **source tenant API key** and click **Save & Test**. It is kept for this browser session only; the destination is the tenant whose key is in Settings.
+2. Pair the **source client** with the **destination client** and tick what to copy. Every ControlMap record belongs to a client, so a run copies one client into one.
+3. **Check readiness.** This checks that the destination has the frameworks, control sets and control families the records need. It writes nothing.
 4. **Dry run**, then **Migrate**.
 
-> **Read the readiness check before you run.** Several things a ControlMap record refers to cannot be created through the API: frameworks, users, control sets and families, risk categories, departments, teams and tags. A control naming a control set the destination doesn't have is skipped, and owners that don't exist there are left unset. Create those in the destination first.
+> **Read the readiness check before you run.** Several things a ControlMap record refers to cannot be created through the API: frameworks, users, control sets and families, risk categories, departments, teams and tags. A control naming a control set the destination doesn't have is skipped. Owners, approvers, teams and tags the destination doesn't have are left unset and listed in the results; readiness doesn't check those, so create them in the destination first.
 
-**What stays behind:** policy and procedure version history, publish state and approval history — everything arrives as a fresh unpublished version in review. Policy `source` and `frequency` cannot be set, so document- and link-based policies become HTML ones.
+**What stays behind:** policy and procedure version history, publish state and approval history, and controls' framework links (re-link them to requirements in the destination). Status, code, notes, review date and classification come across. Policy `source` and `frequency` cannot be set, so document- and link-based policies become HTML ones.
 
-Re-running is safe for these types: each record carries its source code, and the tool looks the code up in the destination and updates that record instead of creating a second one.
+Re-running is safe for these types: each record is remembered as soon as it's created and carries its source code, so the tool finds it again (by exact code) and updates it instead of creating a second one.
 
 **Not in this release:** risks, action items, evidence and vendors. They can be migrated, but with field losses (risk treatment and target scores, action-item effort) and, for action items and evidence, no settable code — so re-runs would have to match on name.
 
@@ -380,8 +397,10 @@ Turns ControlMap **risks** and **action items** into ScalePad CS initiatives, so
 
 1. Pick a ControlMap client. Clients with severe and high risks are listed first.
 2. Confirm the matching ScalePad CS client (usually matched automatically).
-3. Choose a schedule for items without dates (3, 6 or 12 months out), select items and sync.
-4. Run it again any time. Changed items are updated, and nothing is duplicated.
+3. On the **Risks** or **Action items** tab, choose the quarter for items without dates (3, 6 or 12 months out) and select items.
+4. Click **Preview Sync**, then **Sync to ScalePad CS**.
+
+Each item becomes an initiative named "code · title", with its description and treatment in the summary, a status, a priority from its severity, and a budget line when it has a cost. Dated items go in the quarter of their date; items marked Not applicable are skipped. Re-sync finds the initiative by the ControlMap code at the start of its name (keep that prefix) and overwrites its name, summary, status, priority and quarter; budget lines you add are kept.
 
 <br clear="right">
 
@@ -402,7 +421,7 @@ Every item is also collected in the **Migration issues** centre (the clipboard i
 
 **Re-running is safe.** Run the same client again and the utility skips what's already there and only repairs what had problems.
 
-**Running from more than one computer.** The record of what's been migrated is kept in the browser you ran it from. Starting a run on a second computer, in another Chrome profile, or after reinstalling the extension doesn't duplicate anything: before creating an assessment or initiative, the utility checks ScalePad CS for a copy an earlier run already made and updates that instead. The run summary says when this happens. To skip the check (and the time it takes), and to bring your settings along, open **Settings › Backup**: **Export backup** on the first computer and **Import backup** on the second. The backup holds every migration record (Propel, MyITProcess, Strategy Overview, Vanta, Drata and the tenant migrations) plus your default assigned user, source order and saved client matches. It never includes API keys or other secrets. Importing merges records, keeping entries the second computer already has, and asks before applying settings.
+**Running from more than one computer.** The record of what's been migrated is kept in the browser you ran it from. For Propel, MyITProcess and Strategy Overview, starting a run on a second computer, in another Chrome profile, or after reinstalling the extension doesn't duplicate anything: before creating an assessment or initiative, the utility checks ScalePad CS for a copy an earlier run already made and updates that instead. ControlMap tenant migration and workstream sync match by ControlMap code. ScalePad CS tenant migration, and Vanta and Drata evidence and risks, rely on this browser's record: import a backup first. The run summary says when this happens. To skip the check (and the time it takes), and to bring your settings along, open **Settings › Backup**: **Export backup** on the first computer and **Import backup** on the second. The backup holds every migration record (Propel, MyITProcess, Strategy Overview, Vanta, Drata, both tenant migrations and workstream sync) plus your default assigned user, source order and saved client matches. Send to Account Manager setup records aren't included, so Uninstall only works in the browser that ran setup. It never includes API keys or other secrets. Importing merges records, keeping entries the second computer already has, and asks before applying settings.
 
 <br clear="right">
 
@@ -423,10 +442,11 @@ Every item is also collected in the **Migration issues** centre (the clipboard i
 | --- | --- |
 | "Open … in this tab first" | Switch to a tab where you're signed in to that tool, then try again. |
 | "Your session needs refreshing" | Reload the source app's tab (the utility often does this for you), then try again. Propel signs you in with a cookie, so this now reflects what Propel itself says rather than a stored expiry date. |
-| Strategy Overview shows no data | Reload the Strategy Overview tab once after allowing access. |
+| Strategy Overview shows no data | Reload the Strategy Overview tab once. |
 | A client isn't matched | Search for it in the client's row and click it, or choose **Skip — don't migrate**. Your choice is remembered. |
 | "Worth a look: answers without a matching question" | The template changed since the audit was taken. The unmatched answers are listed in the assessment's notes. |
-| Something failed | Open **Migration issues** and read the reason. Fix it, then click **Retry Clients** in the run summary. Only the problem items are redone. |
+| Something failed | Open **Migration issues** and read the reason. Fix it, then clear your client selection and click **Retry N Clients** at the bottom. Only the problem items are redone. |
+| Ready to migrate shows no clients | That filter only shows clients whose roadmap has been counted. Click **Count roadmap items** first. |
 | I want to undo a test run | Use **Client clean up** on that client. |
 
 ---

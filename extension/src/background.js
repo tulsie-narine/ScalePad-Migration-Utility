@@ -915,7 +915,7 @@ const TEMPLATE_TYPES = {
   'roadmap-templates': { label: 'Roadmap template', list: '/cs/v1/roadmap-templates', id: 'roadmap_template_id', name: 'name', del: (id) => '/cs/v1/roadmap-templates/' + id },
   'goal-templates': { label: 'Goal template', list: '/cs/v1/goal-templates', id: 'goal_template_id', name: 'title', del: (id) => '/cs/v1/goal-templates/' + id },
   'task-templates': { label: 'Task template', list: '/app/v1/task-templates', id: 'task_template_id', name: 'title', del: (id) => '/app/v1/task-templates/' + id },
-  'deliverable-templates': { label: 'Deliverable template', list: '/cs/v1/deliverables/templates', id: 'id', name: 'name', custom: (r) => r.is_custom !== false, del: (id) => '/cs/v1/deliverables/templates/' + id },
+  'deliverable-templates': { label: 'Deliverable template', list: '/cs/v1/deliverables/templates', id: 'id', name: 'name', custom: (r) => r.is_custom === true, del: (id) => '/cs/v1/deliverables/templates/' + id },
   'agreement-templates': { label: 'Agreement template', list: '/cs/v1/agreement-templates', id: 'agreement_template_id', name: 'title', del: (id) => '/cs/v1/agreement-templates/' + id },
   tags: { label: 'Tag', list: '/app/v1/tags', id: 'tag_id', name: 'name', detail: (r) => (r.domains || []).join(', '), del: (id) => '/app/v1/tags/' + id },
 };
@@ -934,8 +934,11 @@ async function listAccountItems(types) {
       cursor = res?.next_cursor;
       if (!cursor || type === 'tags') break;
     }
+    // When a list carries scope (or is_custom), only rows that say they are the account's own
+    // count: a row missing the field is treated as built-in, never as deletable.
+    const scoped = rows.some((r) => r.scope != null);
     for (const r of rows) {
-      const isOwn = t.custom ? t.custom(r) : (r.scope ? r.scope === 'Account' : true);
+      const isOwn = t.custom ? t.custom(r) : scoped ? r.scope === 'Account' : true;
       if (!isOwn) continue;
       out.push({ type, label: t.label, id: r[t.id], name: r[t.name] || '(untitled)', detail: t.detail ? t.detail(r) : '' });
     }
@@ -1146,7 +1149,31 @@ function cmtControlPatchBody(detail) {
 async function cmtFindByCode(side, base, path, pick, code) {
   if (!code) return null;
   const rows = await cmtSearch(side, base + '/' + path + '/search', { body: { filter: { code: 'eq:' + code } }, pick }).catch(() => []);
-  return rows.find((r) => cmtNorm(r.code) === cmtNorm(code)) || rows[0] || null;
+  // Exact code only: falling back to the first search hit could overwrite an unrelated record.
+  return rows.find((r) => cmtNorm(r.code) === cmtNorm(code)) || null;
+}
+
+/** The destination id an earlier run in this browser recorded for this source record. */
+async function cmtKnownId(pairKey, type, sourceKey) {
+  return (await cmtLedger())[pairKey]?.[type]?.[sourceKey]?.id || null;
+}
+
+// People and labels the destination may not have. They're applied after the record's code and
+// status, so a rejected owner or tag never leaves a record without its code (which is what makes
+// a re-run find it instead of creating a second copy).
+const CMT_OPTIONAL_FIELDS = ['owner', 'approver', 'team', 'tags'];
+
+async function cmtApplyPatch(url, patch, label, out) {
+  const core = {}; const optional = {};
+  for (const [k, v] of Object.entries(patch)) (CMT_OPTIONAL_FIELDS.includes(k) ? optional : core)[k] = v;
+  if (Object.keys(core).length) await tenantFetch('dest', url, { method: 'PATCH', body: core });
+  if (!Object.keys(optional).length) return;
+  try { await tenantFetch('dest', url, { method: 'PATCH', body: optional }); return; } catch { /* try one at a time below */ }
+  const left = [];
+  for (const [k, v] of Object.entries(optional)) {
+    try { await tenantFetch('dest', url, { method: 'PATCH', body: { [k]: v } }); } catch { left.push(k === 'tags' ? 'tags (' + v.join(', ') + ')' : k + ' "' + v + '"'); }
+  }
+  if (left.length) out.notes.push(label + ': the destination doesn’t have ' + left.join(', ') + ', so ' + (left.length > 1 ? 'they were' : 'it was') + ' left unset.');
 }
 
 /**
@@ -1189,17 +1216,19 @@ async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, on
         continue;
       }
       try {
-        const existing = await cmtFindByCode('dest', dstBase, 'controls', (r) => r?.controls, row.code);
+        const sourceKey = row.code || row.name;
+        const knownId = await cmtKnownId(pairKey, 'controls', sourceKey);
+        const existing = knownId ? { id: knownId } : await cmtFindByCode('dest', dstBase, 'controls', (r) => r?.controls, row.code);
         if (dryRun) { bump('controls', existing ? 'updated' : 'created'); continue; }
         let id = existing?.id;
         if (!id) {
           const created = await tenantFetch('dest', dstBase + '/controls', { method: 'POST', body: cmtControlCreateBody(row) });
           id = created?.id || created?.control?.id || created?.data?.id;
           if (!id) throw new Error('the create returned no id');
+          await cmtRecord(pairKey, 'controls', sourceKey, id); // recorded before anything else can fail
         }
-        const patch = cmtControlPatchBody(row);
-        if (Object.keys(patch).length) await tenantFetch('dest', dstBase + '/controls/' + id, { method: 'PATCH', body: patch });
-        await cmtRecord(pairKey, 'controls', row.code || row.name, id);
+        await cmtApplyPatch(dstBase + '/controls/' + id, cmtControlPatchBody(row), label, out);
+        await cmtRecord(pairKey, 'controls', sourceKey, id);
         bump('controls', existing ? 'updated' : 'created');
       } catch (error) { fail('controls', label, error); }
     }
@@ -1216,22 +1245,24 @@ async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, on
         // Section bodies and the procedure/governance description only come from the detail read.
         const detailRes = await tenantFetch('source', srcBase + '/' + cfg.path + '/' + (row.id || row.code));
         const detail = { ...row, ...(cfg.detail(detailRes) || {}) };
-        const existing = await cmtFindByCode('dest', dstBase, cfg.path, cfg.pick, row.code);
+        const sourceKey = row.code || row.title;
+        const knownId = await cmtKnownId(pairKey, type, sourceKey);
+        const existing = knownId ? { id: knownId } : await cmtFindByCode('dest', dstBase, cfg.path, cfg.pick, row.code);
         if (dryRun) { bump(type, existing ? 'updated' : 'created'); continue; }
         let id = existing?.id;
         if (!id) {
           const created = await tenantFetch('dest', dstBase + '/' + cfg.path, { method: 'POST', body: cmtDocCreateBody(type, detail) });
           id = created?.id || created?.[type.replace(/s$/, '')]?.id || created?.data?.id;
           if (!id) throw new Error('the create returned no id');
+          await cmtRecord(pairKey, type, sourceKey, id); // recorded before anything else can fail
         } else if (type === 'policies') {
           for (const section of detail.sections || []) {
             await tenantFetch('dest', dstBase + '/policies/' + id + '/sections', { method: 'PUT', body: { title: section.title || 'Section', description: section.description || '' } })
               .catch((e) => out.errors.push(label + ' section "' + (section.title || '') + '": ' + e.message));
           }
         }
-        const patch = cmtDocPatchBody(detail);
-        if (Object.keys(patch).length) await tenantFetch('dest', dstBase + '/' + cfg.path + '/' + id, { method: 'PATCH', body: patch });
-        await cmtRecord(pairKey, type, row.code || row.title, id);
+        await cmtApplyPatch(dstBase + '/' + cfg.path + '/' + id, cmtDocPatchBody(detail), label, out);
+        await cmtRecord(pairKey, type, sourceKey, id);
         bump(type, existing ? 'updated' : 'created');
       } catch (error) { fail(type, label, error); }
     }

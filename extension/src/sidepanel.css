@@ -533,7 +533,12 @@ body.actionbar-open .toast { bottom: 110px; }
 .g-note-tip { background: var(--info-bg); color: var(--info-fg); }
 .g-note-warn { background: var(--warn-bg); color: var(--warn-fg); }
 .g-body > .g-note { margin-top: 10px; }
-.g-done { justify-self: start; }
+.g-done { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text-2); font-size: 12px; font-weight: 600; }
+.g-done svg { width: 14px; height: 14px; stroke-width: 2.4; color: var(--text-3); }
+.g-done:hover { border-color: var(--atmosphere); color: var(--success-fg); }
+.g-done:hover svg { color: var(--atmosphere); }
+.g-done.is-done { background: var(--success-bg); border-color: transparent; color: var(--success-fg); }
+.g-done.is-done svg { color: var(--atmosphere); }
 .g-shot { padding: 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: none; overflow: hidden; cursor: zoom-in; }
 .g-shot img { display: block; width: 100%; height: auto; }
 .g-lightbox { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(10,28,43,.75); cursor: zoom-out; }

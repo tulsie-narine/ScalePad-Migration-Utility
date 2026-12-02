@@ -138,7 +138,7 @@ function guideStep(id, step, i, done, open, onToggle) {
     step.img ? guideImage(step.img) : '',
     step.tip ? guideNote('tip', step.tip) : '',
     step.warn ? guideNote('warn', step.warn) : '',
-    h('button', { class: 'btn btn-secondary btn-sm g-done', type: 'button', onclick: () => onToggle(i, !done) }, done ? 'Mark not done' : 'Done, next step'));
+    h('button', { class: 'g-done' + (done ? ' is-done' : ''), type: 'button', onclick: () => onToggle(i, !done) }, icon('check'), done ? 'Done · undo' : 'Mark done'));
   const head = h('button', { class: 'g-step-head', type: 'button', 'aria-expanded': String(open) },
     h('span', { class: 'g-num' + (done ? ' is-done' : '') }, done ? icon('check') : String(i + 1)),
     h('span', { class: 'g-step-title', text: step.t }),
@@ -146,6 +146,8 @@ function guideStep(id, step, i, done, open, onToggle) {
   const item = h('li', { class: 'g-step' + (open ? ' is-open' : '') + (done ? ' is-done' : '') }, head, body);
   head.addEventListener('click', () => {
     const nowOpen = !item.classList.contains('is-open');
+    // One step open at a time keeps a guide short.
+    if (nowOpen) item.parentElement?.querySelectorAll('.g-step.is-open').forEach((o) => { o.classList.remove('is-open'); o.querySelector('.g-step-head')?.setAttribute('aria-expanded', 'false'); });
     item.classList.toggle('is-open', nowOpen);
     head.setAttribute('aria-expanded', String(nowOpen));
   });
@@ -1443,7 +1445,7 @@ function downloadTemplateBackup() {
 
 async function previewTemplateResponse() {
   const t = templateResponseState();
-  if (!t.label.trim()) { t.error = 'Enter the response label exactly as ScalePad expects it.'; return rerenderTemplateResponses(); }
+  if (!t.label.trim()) { t.error = 'Choose a response to add.'; return rerenderTemplateResponses(); }
   t.busy = true;
   t.error = null;
   t.done = null;

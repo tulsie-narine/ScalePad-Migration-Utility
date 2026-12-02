@@ -16,14 +16,15 @@ const GUIDES = {
     where: 'Overview',
     intro: 'A technician sends a PSA ticket to the client’s account team. The ticket becomes a ScalePad CS task on the matching client, assigned to the person in the chosen role.',
     expect: [
-      'The client is matched by name on every ticket: the PSA client or company → the ScalePad CS client with the same name. Each task lands on its own client; nothing is tied to one fixed client.',
-      'The task title is the technician’s note (first line) plus the ticket number and client. The body carries the note, the ticket summary and a link back to the ticket.',
+      'The client is matched by name on every ticket: the PSA client or company → the ScalePad CS client with the same name. Halo needs the exact name; Autotask tries the exact name, then ignores capitals. Each task lands on its own client.',
+      'The task carries the technician’s note, the ticket number and client, and a link back to the ticket. In Autotask the title is the note’s first line; in Halo it’s the whole note.',
+      'In Autotask, a ticket sent with no role picked goes to the Account Manager.',
       'If nobody holds the chosen role on that client’s account team, the task is still created, unassigned.',
       'The ScalePad API key in Settings is the one the PSA uses, so it must belong to the ScalePad account that holds these clients.',
     ],
     warn: [
-      'Names must match. Readiness shows which PSA clients have no ScalePad CS client of the same name, and near-misses that differ only in capitals or spacing. Rename one side so they pair.',
-      'Uninstall removes what this browser set up. Objects that already existed before setup are reused and left in place.',
+      'Names must match. Readiness shows which PSA clients have no ScalePad CS client of the same name; for Halo it also lists near-misses that differ only in capitals or spacing. Rename one side so they pair.',
+      'Uninstall works only in the browser that ran setup, and removes what that browser created. Anything that existed before (a dropdown, an integration, a button) is reused and left in place, including roles added to an existing dropdown.',
     ],
   },
 
@@ -121,7 +122,7 @@ const GUIDES = {
     intro: 'One-time setup before your first migration or utility run.',
     steps: [
       { t: 'Connect ScalePad CS', body: 'Paste your ScalePad API key below and click Save & Test. A green tick confirms the connection.', tip: 'No key yet? A ScalePad account admin can create one. It needs read and write access to ScalePad CS (Lifecycle Manager).' },
-      { t: 'Choose the default assigned user', body: 'Migrated items keep their owner: the source person is matched to a ScalePad user by email, then by name. This user is used only when there’s no match.' },
+      { t: 'Choose the default assigned user', body: 'Migrated items keep their owner when a matching ScalePad user exists. This user is used only when there’s no match.' },
       { t: 'Allow source access when asked', body: 'The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.' },
       { t: 'Arrange the sources (optional)', path: ['Home', 'Migrate from', 'Reorder'], body: 'Drag the sources or use the arrows. The order applies to the side rail too and is saved in backups.' },
     ],
@@ -133,11 +134,15 @@ const GUIDES = {
     where: 'Settings › Backup',
     intro: 'The record of what’s been migrated lives in the browser you ran it from. A backup carries it, and your settings, to another computer or Chrome profile.',
     expect: [
-      'Export backup saves one file: every migration record (Propel, MyITProcess, Strategy Overview, Vanta, Drata, tenant migrations), your default assigned user, source order and saved client matches.',
+      'Export backup saves one file: every migration record (Propel, MyITProcess, Strategy Overview, Vanta, Drata, both tenant migrations, workstream sync), your default assigned user, source order and saved client matches.',
       'Import backup merges records, keeping entries this browser already has, and asks before applying settings.',
-      'Without a backup nothing is duplicated either: before creating an assessment or initiative, a run checks ScalePad CS for a copy an earlier run made and updates it. The backup just skips that check.',
+      'Propel, MyITProcess and Strategy Overview runs also check ScalePad CS for a copy an earlier run made, so they don’t duplicate without a backup. ControlMap tenant migration and workstream sync match by ControlMap code.',
     ],
-    warn: ['Backups never include API keys, Vanta or Drata credentials, or other secrets.'],
+    warn: [
+      'ScalePad CS tenant migration, and Vanta and Drata evidence and risks, are remembered only in this browser. Import a backup before re-running them on another computer, or records are created again.',
+      'Send to Account Manager setup records aren’t included, so Uninstall only works in the browser that ran setup.',
+      'Backups never include API keys, Vanta or Drata credentials, or other secrets.',
+    ],
   },
 
   // ---------- migrations from page-based sources ----------
@@ -147,17 +152,20 @@ const GUIDES = {
     intro: 'Every page-based source uses the same two steps: create templates, then migrate client data.',
     expect: [
       'Step 1 turns your source templates into ScalePad CS assessment templates, with categories, questions and weights. Ones already in ScalePad CS are marked and skipped.',
-      'Step 2 loads your clients, matches them to ScalePad CS clients by name (or ConnectWise ID for Propel), and migrates assessments and roadmaps.',
-      'An audit, review or report becomes an assessment with every answer and comments as internal notes. Roadmap items become initiatives with status, priority, budget and schedule.',
-      'Dry run makes the same reads but writes nothing, and shows per client what would be created, updated or skipped. Export it as CSV to check.',
-      'Re-running is safe: what’s already there is skipped and only problem items are redone.',
+      'Step 2 loads your clients by itself and matches them to ScalePad CS clients by name (Propel tries the ConnectWise ID first). Fix anything marked Needs match.',
+      'An audit, review or report becomes an assessment with every answer and its comments. Roadmap items become initiatives with status, priority, budget and schedule.',
+      'Dry run makes the same reads but writes nothing, and shows per client what would be created, updated or skipped, plus any initiative templates it would create. Export it as CSV to check.',
+      'Re-running is safe: items already migrated are skipped, so later edits in the source don’t come across. Only problem items and still-open audits are redone.',
+      'If this browser has no record of a migration, an initiative with the same name on the client is updated instead of duplicated, including one someone created by hand.',
     ],
+    warn: ['Long text is trimmed: titles to 200 characters, comments and summaries to 1,000, scoring instructions to 2,500. Dates older than ScalePad accepts move to the earliest quarter it allows.'],
     trouble: [
       ['“Open … in this tab first”', 'Switch to a tab where you’re signed in to that tool, then try again.'],
       ['“Your session needs refreshing”', 'Reload the source app’s tab, then try again.'],
       ['A client isn’t matched', 'Search for it in the client’s row and click it, or choose Skip. Your choice is remembered.'],
       ['“Answers without a matching question”', 'The template changed since the audit was taken. The unmatched answers are listed in the assessment’s notes.'],
-      ['Something failed', 'Open Migration issues (the clipboard at the top) and read the reason. Fix it, then click Retry Clients in the run summary.'],
+      ['Something failed', 'Open Migration issues (the clipboard at the top) and read the reason. Fix it, then clear your client selection and click Retry N Clients at the bottom.'],
+      ['Ready to migrate shows no clients', 'That filter only shows clients whose roadmap has been counted. Click Count roadmap items first.'],
       ['I want to undo a test run', 'Use the Client clean up utility on that client.'],
     ],
   },
@@ -167,16 +175,17 @@ const GUIDES = {
     where: 'In Propel and this panel',
     minutes: 10,
     steps: [
-      { t: 'Sign in to Propel', body: 'Open app.propelyourmsp.com in this tab and sign in. Allow access when Chrome asks.' },
-      { t: 'Create templates', body: 'Questionnaires tab: your Production questionnaires are listed first. Tick and click Create Templates. Project templates tab: turns Propel project templates into initiative templates, with costs, recurring agreements and business value.' },
-      { t: 'Load and match companies', body: 'Load companies. They match ScalePad CS clients by ConnectWise ID, then by name. Fix anything marked Needs match.' },
+      { t: 'Allow access and sign in', body: 'Click Allow Page Access, then Open Propel and sign in at app.propelyourmsp.com in this tab.' },
+      { t: 'Create templates', body: 'Questionnaires tab: your Production questionnaires are listed first. Tick them and click Create. Project templates tab: turns Propel project templates into initiative templates, with costs, recurring agreements and business value.' },
+      { t: 'Check the company matches', body: 'Companies load by themselves and match ScalePad CS clients by ConnectWise ID, then by name. Fix anything marked Needs match.' },
       { t: 'Pick what to bring', body: 'Use Filters (Ready to migrate is a good start), tick Assessments and/or Roadmap per company, and choose the audit range: latest per questionnaire, the last 1 to 12 months, or all.' },
       { t: 'Dry run, then Migrate', body: 'Check the dry run, then click Migrate.' },
     ],
     expect: [
       'Pass / Fail / N/A answers become Satisfactory / At risk / Not applicable.',
-      'Question weights follow Propel’s points.',
-      'A failed question linked to a Propel project is linked to the migrated initiative.',
+      'Question weights follow Propel’s points. Answers recorded per site merge into one; the worst wins.',
+      'Tick Roadmap too: an answer tied to a Propel project is linked to that project’s migrated initiative.',
+      'Critical priority becomes High. Projects are scheduled by month from their expected start; ones with no start date stay unscheduled.',
     ],
   },
 
@@ -186,12 +195,17 @@ const GUIDES = {
     minutes: 10,
     steps: [
       { t: 'Sign in to MyITProcess', body: 'Open new.live.myitprocess.com in this tab. Any page works.' },
-      { t: 'Create templates', body: 'Your review templates (the standards sections a review uses) are found automatically. Tick and click Create Templates.' },
-      { t: 'Load and match clients', body: 'Load clients and fix anything marked Needs match.' },
-      { t: 'Dry run, then Migrate', body: 'Tick Assessments and/or Roadmap per client, check the dry run, then Migrate. Reviews become assessments; Strategy recommendations become initiatives.' },
+      { t: 'Create templates', body: 'Your review templates (the standards sections a review uses) are found automatically. Tick them and click Create.' },
+      { t: 'Check the client matches', body: 'Clients load by themselves and match by name. Fix anything marked Needs match.' },
+      { t: 'Dry run, then Migrate', body: 'Tick Assessments and/or Roadmap per client, check the dry run, then Migrate. Latest review brings only the client’s newest review; pick a month range for more.' },
     ],
-    expect: ['When a question has no vCIO rating, the engineer’s Yes / No / N/A is used. Engineer and vCIO comments are kept as internal notes.'],
-    mapping: { title: 'Answer mapping', rows: [['Aligned', 'Satisfactory'], ['Marginal', 'Needs attention'], ['Vulnerable', 'At risk'], ['N/A', 'Not applicable']] },
+    expect: [
+      'Reviews become assessments, with questions weighted equally. Engineer and vCIO comments are kept as internal notes.',
+      'Strategy recommendations become initiatives owned by the client’s vCIO. The budget becomes a one-time or recurring cost and the budget month sets the schedule. Archived recommendations are skipped.',
+      'Recommendations linked to review findings are linked to the migrated initiatives.',
+    ],
+    warn: ['Reviews that were never started don’t come across, even with Include incomplete.', 'The Ready to migrate filter shows no MyITProcess clients until you click Count roadmap items.'],
+    mapping: { title: 'Answer mapping', rows: [['Aligned', 'Satisfactory'], ['Marginal', 'Needs attention'], ['Vulnerable', 'At risk'], ['N/A', 'Not applicable'], ['No vCIO rating: engineer Yes', 'Satisfactory'], ['No vCIO rating: engineer No', 'At risk']] },
   },
 
   'so-start': {
@@ -200,11 +214,15 @@ const GUIDES = {
     minutes: 10,
     steps: [
       { t: 'Sign in to Strategy Overview', body: 'Open app.us.strategyoverview.com in this tab and allow access when Chrome asks.' },
-      { t: 'Reload the Strategy Overview tab once', body: 'After allowing access, reload the tab so the utility can see your session.', warn: 'Skip this and the utility shows no data.' },
+      { t: 'If no data appears, reload the tab', body: 'The panel retries by itself when Strategy Overview’s session isn’t ready yet. If the lists stay empty, reload the Strategy Overview tab once.' },
       { t: 'Create templates', body: 'Each strategy template is built from the newest report that uses it. Health weights carry across.' },
-      { t: 'Load, match, dry run and migrate', body: 'Each report becomes an assessment. The roadmap includes the latest report’s IT Plan items and your Initiatives.' },
+      { t: 'Match, dry run and migrate', body: 'The newest report per template becomes an assessment; choose a range for older ones. The roadmap includes the latest report’s IT Plan items and your Initiatives.' },
     ],
-    expect: ['IT Plan items are scheduled from their dates, budget month, or Year › Quarter position. Placeholder years like “202X” stay unscheduled.'],
+    expect: [
+      'IT Plan items are scheduled from their dates, budget month, or Year › Quarter position. Placeholder years like “202X” stay unscheduled. Initiatives-module items get a budget but no schedule.',
+      'Every initiative is owned by whoever prepared the latest report. Grades, statuses and custom columns go into internal notes.',
+    ],
+    warn: ['Every report comes across as a completed assessment, and the Active only and Include incomplete filters have no effect for Strategy Overview.'],
     mapping: { title: 'Grade mapping', rows: [['Healthy', 'Satisfactory'], ['Warning', 'Needs attention'], ['Danger', 'At risk'], ['Not Applicable', 'Not applicable'], ['In Progress', 'Satisfactory when green, otherwise Needs attention'], ['Question / Hidden', 'Left unanswered']] },
   },
 
@@ -213,8 +231,8 @@ const GUIDES = {
     title: 'What comes across from Vanta',
     where: 'Reference',
     intro: 'Vanta is read through its API into one ControlMap client.',
-    mapping: { title: 'Vanta → ControlMap', rows: [['Controls', 'Controls linked to the framework’s requirements, matched to existing ones by code or name'], ['Documents and files', 'Evidence linked to its controls, files attached'], ['Policies', 'Policy outline with a link back to Vanta (no text in Vanta’s API), In Review'], ['Risk scenarios', 'Risks with likelihood, impact, category and owner; treatment goes in the description'], ['Vendors', 'Vendors with contact, risk level and website'], ['Test results (optional)', 'Estimated control status, off by default']] },
-    warn: ['Enable the frameworks on the ControlMap client first, and create the control set and family new controls need.', 'Not migrated: frameworks, people, assets, automated tests and integrations, audits, Trust Center, questionnaires.', 'Built from Vanta’s API documentation and not yet run against a live account: always Dry run first.'],
+    mapping: { title: 'Vanta → ControlMap', rows: [['Controls', 'All custom controls, plus Vanta library controls in the chosen frameworks (on by default), linked to the framework’s requirements; existing ones matched by code or name'], ['Documents and files', 'Evidence linked to its controls, files attached'], ['Policies', 'Policy outline with the last approval date and a link back to Vanta (Vanta’s API has no policy text), In Review'], ['Risk scenarios', 'Risks with category, owner, and likelihood and impact when they’re 1–5; treatment goes in the description'], ['Vendors', 'Vendors with website, risk level when ControlMap has a matching option, and contact when name and email are 45 characters or fewer'], ['Test results (optional)', 'Estimated control status, off by default']] },
+    warn: ['Enable the frameworks on the ControlMap client first, and create the control set and family new controls need.', 'Evidence and risks link to their controls only when Controls are migrated in the same run.', 'Evidence and risks are remembered only in this browser: re-running on another computer without importing a backup creates them again.', 'Not migrated: frameworks, people, assets, automated tests and integrations, audits, Trust Center, questionnaires.', 'Built from Vanta’s API documentation and not yet run against a live account: always Dry run first.'],
     trouble: [['It takes a while', 'Vanta allows about 50 requests a minute, so a large account takes several minutes.']],
   },
 
@@ -222,83 +240,165 @@ const GUIDES = {
     title: 'What comes across from Drata',
     where: 'Reference',
     intro: 'Drata is read through its API into one ControlMap client. Frameworks, controls and evidence belong to a workspace; policies, risks and vendors are account-wide.',
-    mapping: { title: 'Drata → ControlMap', rows: [['Controls', 'Controls linked to the framework’s requirements, matched by code or name'], ['Control readiness', 'Status: ready → Implemented, partly → Partially Implemented'], ['Policies', 'Policies with their text, owner and linked controls, In Review'], ['Evidence', 'Evidence linked to controls, files attached, links added'], ['Risks', 'Risks with impact, likelihood, category and owner'], ['Vendors', 'Vendors with contact, risk level and website']] },
-    warn: ['Enable the frameworks on the ControlMap client first, and create the control set and family new controls need.', 'Not migrated: frameworks, personnel, devices, assets, monitoring test logic, audits, vendor documents.', 'Built from Drata’s API documentation and not yet run against a live account: always Dry run first.'],
+    mapping: { title: 'Drata → ControlMap', rows: [['Controls', 'Controls linked to the framework’s requirements, matched by code or name'], ['Control readiness', 'Status: ready → Implemented, partly → Partially Implemented'], ['Policies', 'Policies with their text (split into sections at headings), owner and linked controls, In Review'], ['Evidence', 'Evidence from the whole workspace, linked to controls, files attached, links added'], ['Risks', 'Risks with impact, likelihood, category and owner'], ['Vendors', 'Vendors with contact, risk level and website']] },
+    warn: ['Enable the frameworks on the ControlMap client first, and create the control set and family new controls need.', 'Policies, evidence and risks link to their controls only when Controls are migrated in the same run.', 'Evidence and risks are remembered only in this browser: re-running on another computer without importing a backup creates them again.', 'Control status is set when you Migrate; Dry run doesn’t preview it.', 'Not migrated: frameworks, personnel, devices, assets, monitoring test logic, audits, vendor documents.', 'Built from Drata’s API documentation and not yet run against a live account: always Dry run first.'],
   },
 
   // ---------- utilities ----------
   'tenant-start': {
-    title: 'Copy between ScalePad tenants',
-    where: 'In this panel',
+    title: "Copy between ScalePad CS tenants",
+    where: "In this panel",
     minutes: 10,
-    intro: 'Copies setup and client data FROM the tenant a source key belongs to, INTO the tenant connected in Settings.',
+    intro: "Copies setup and client data FROM the tenant a source key belongs to, INTO the tenant connected in Settings. If the key belongs to the same tenant, client data is cloned within it and account setup is skipped.",
     steps: [
-      { t: 'Get the source tenant’s API key', body: 'An admin of the source tenant creates a ScalePad API key there. Paste it here. It’s kept for this browser session only.' },
-      { t: 'Choose what to copy', body: 'Pick the account setup (copied once per run) and the client data types.' },
-      { t: 'Pair the clients', body: 'Pick each source client and its destination client.' },
-      { t: 'Check the user matching', body: 'Owners, assignees, creators and evaluators are matched by email, then by name. The default assigned user covers anyone without a match.' },
-      { t: 'Run', body: 'Items already copied are remembered and skipped next time.' },
+      {
+        t: "Connect the source tenant",
+        body: "An admin of the source tenant creates a ScalePad API key there. Paste it and click Connect Source. It’s kept for this browser session only."
+      },
+      {
+        t: "Choose what to copy",
+        body: "Pick the account setup (copied once per run), the client data types and the default assigned user."
+      },
+      {
+        t: "Check the user matching",
+        body: "Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it). The default assigned user covers anyone without a match."
+      },
+      {
+        t: "Pair the clients and migrate",
+        body: "Pick each source client and its destination client, then click Migrate. There’s no dry run, so start with one client."
+      }
     ],
     expect: [
-      'Account setup: tags, custom initiative statuses and labels, goal outcomes, meeting types and your own templates. Anything with the same name in the destination is reused.',
-      'Client data: initiatives, goals, notes, assessments, meetings, tasks, manual agreements, deliverables and client tags, with their links.',
+      "Account setup: tags, custom initiative statuses and labels, goal outcomes, meeting types and your own templates. Anything with the same name in the destination is reused. Assessment templates come across as needed with assessments.",
+      "Client data: initiatives, goals, notes, assessments, meetings, tasks, manual agreements, deliverables and client tags, with their links.",
+      "Items already copied are remembered and skipped on the next run."
     ],
-    warn: ['Not copied: clients, contacts, users, hardware, PSA-synced agreements, tickets and quotes. These come from each tenant’s own integrations.'],
+    warn: [
+      "Copies are remembered only in this browser. Import a backup before re-running on another computer, or records are created again.",
+      "Not copied: clients, contacts, users, hardware, PSA-synced agreements, tickets and quotes (each tenant’s integrations provide them). Also left behind: deliverables with no matching template, devices on agreements, and meeting contacts the destination doesn’t have. Assessment comments are trimmed to 1,000 characters."
+    ]
   },
 
   'cleanup-how': {
-    title: 'Remove client data safely',
-    where: 'In this panel',
+    title: "Remove client data safely",
+    where: "In this panel",
     minutes: 3,
-    intro: 'Handy after a test migration.',
+    intro: "Handy after a test migration.",
     steps: [
-      { t: 'Choose what to remove', body: 'Client data: pick record types and clients. Templates & tags: pick your own templates and tags (ScalePad’s built-in templates are never listed).' },
-      { t: 'Preview counts', body: 'Preview Counts shows exactly how many records would be removed, per type.' },
-      { t: 'Confirm', body: 'Tick the acknowledgement and type DELETE to confirm.' },
+      {
+        t: "Choose what to remove",
+        body: "Client data: pick the record types (action items, notes, assessments, deliverables, meetings, contracts, goals, initiatives) and the clients. Templates & tags: click Load Items and pick your own templates and tags; ScalePad’s built-in templates aren’t listed."
+      },
+      {
+        t: "Check what will go",
+        body: "Client data: Preview Counts shows how many records each client would lose. Templates & tags: click Review to see the selected items."
+      },
+      {
+        t: "Confirm",
+        body: "Tick the acknowledgement, type DELETE and click Delete Permanently. A client-data run can be paused, and its results exported as CSV."
+      }
     ],
-    warn: ['Deletion is permanent. There is no undo, so check the preview carefully.'],
+    warn: [
+      "Deletion is permanent. There is no undo, so check the preview carefully.",
+      "ScalePad may refuse to delete a template that’s still in use."
+    ]
   },
 
   'responses-how': {
-    title: 'Add a response type to a template',
-    where: 'In this panel',
+    title: "Add a response type to a template",
+    where: "In this panel",
     minutes: 3,
-    intro: 'Adds a response (for example Needs attention) to an assessment template already in use, without rebuilding it. Every category, question and response keeps its identifier, so recorded answers, tips, weights and wording are unchanged.',
+    intro: "Adds a response (for example Needs attention) to an assessment template already in use, without rebuilding it. Every category, question and response keeps its identifier, so recorded answers, tips, weights and wording are unchanged.",
     steps: [
-      { t: 'Pick the template', body: 'The panel shows its size and the responses already in use.' },
-      { t: 'Download a backup', body: 'Save the template as JSON before changing it.' },
-      { t: 'Choose the response to add', body: 'Pick it from the list, then write a description and optional default comments.' },
-      { t: 'Preview, then add', body: 'Preview shows how many questions would change. Then click Add response type.' },
+      {
+        t: "Pick the template",
+        body: "The panel shows its size and the responses already in use."
+      },
+      {
+        t: "Download a backup (optional)",
+        body: "Use the link to save the template as JSON before changing it. Restoring from it is manual."
+      },
+      {
+        t: "Choose the response to add",
+        body: "Pick it from the list, then write a description and optional default comments. Responses the template already uses are marked “in use”."
+      },
+      {
+        t: "Preview, then add",
+        body: "Preview shows how many questions would change. Then click Add response type and confirm."
+      }
     ],
-    expect: ['Run it again any time: questions that already have the response are left alone.'],
-    warn: ['Responses are a fixed set per label type, not free text. Multi Response has Satisfactory, Needs Attention, At Risk, Acceptable Risk, Unknown and Not Applicable; Yes/No/Partial and Yes/No have their own. Ones the template already uses are greyed out.'],
+    expect: [
+      "Run it again any time: questions that already have the same response and description are left alone."
+    ],
+    warn: [
+      "Responses are a fixed set per label type, not free text: the list shows the ones ScalePad allows for this template. Adding one that’s already in use, with a different description, creates a second option on those questions."
+    ]
   },
 
   'cm-tenant-start': {
-    title: 'Copy a ControlMap client between tenants',
-    where: 'In this panel',
+    title: "Copy a ControlMap client between tenants",
+    where: "In this panel",
     minutes: 10,
     steps: [
-      { t: 'Paste the source tenant API key', body: 'Kept for this browser session only. The destination is the tenant whose key is in Settings.' },
-      { t: 'Pair the clients', body: 'Pair one source client with one destination client: every ControlMap record belongs to a client.' },
-      { t: 'Check readiness', body: 'Reads both tenants and reports what the destination is missing. It writes nothing.', warn: 'Frameworks, users, control sets and families, risk categories, departments, teams and tags can’t be created through the API. Create missing ones in the destination first, or records that need them are skipped or left without an owner.' },
-      { t: 'Dry run, then Migrate', body: 'Copied today: controls, policies, procedures, governance and assessment answers.' },
+      {
+        t: "Connect the source tenant",
+        body: "Paste the source tenant’s API key and click Save & Test. It’s kept for this browser session only; the destination is the tenant whose key is in Settings."
+      },
+      {
+        t: "Pair the clients and pick what to copy",
+        body: "Pair one source client with one destination client (every ControlMap record belongs to a client), then tick controls, policies, procedures, governance and assessment answers."
+      },
+      {
+        t: "Check readiness",
+        body: "Checks that the destination has the frameworks, control sets and control families these records need. It writes nothing.",
+        warn: "Owners, approvers, teams and tags can’t be created through the API and aren’t checked. Create them in the destination first; any it doesn’t have are left unset and listed in the results."
+      },
+      {
+        t: "Dry run, then Migrate",
+        body: "Dry run shows what would be created or updated."
+      }
     ],
-    expect: ['Re-running is safe: each record carries its source code, and the tool updates the matching record instead of creating a second one.'],
-    warn: ['Policy and procedure history, publish state and approvals stay behind: everything arrives as a fresh unpublished version in review.', 'Not in this release: risks, action items, evidence and vendors.'],
+    expect: [
+      "Re-running is safe: each record is remembered and matched by its code, and the existing record is updated instead of copied again.",
+      "Status, code, notes, review date and classification come across with each record."
+    ],
+    warn: [
+      "Controls arrive without their framework links: re-link them to requirements in the destination.",
+      "Policy and procedure version history, publish state and approval history stay behind.",
+      "Not in this release: risks, action items, evidence and vendors."
+    ]
   },
 
   'cm-sync-how': {
-    title: 'Sync ControlMap work into ScalePad CS',
-    where: 'In this panel',
+    title: "Sync ControlMap work into ScalePad CS",
+    where: "In this panel",
     minutes: 3,
-    intro: 'Turns ControlMap risks and action items into ScalePad CS initiatives, so security work sits on the client’s roadmap.',
+    intro: "Turns ControlMap risks and action items into ScalePad CS initiatives, so security work sits on the client’s roadmap.",
     steps: [
-      { t: 'Pick a ControlMap client', body: 'Clients with severe and high risks are listed first.' },
-      { t: 'Confirm the ScalePad CS client', body: 'Usually matched automatically. Change it if it’s wrong.' },
-      { t: 'Choose a schedule and items', body: 'Items without dates are scheduled 3, 6 or 12 months out. Select the items and sync.' },
+      {
+        t: "Pick a ControlMap client",
+        body: "Clients with severe and high risks are listed first."
+      },
+      {
+        t: "Confirm the ScalePad CS client",
+        body: "Matched by ID or name when possible. Change it if it’s wrong."
+      },
+      {
+        t: "Pick the items",
+        body: "Use the Risks or Action items tab, choose the quarter for items without dates (3, 6 or 12 months out), and select items."
+      },
+      {
+        t: "Preview, then sync",
+        body: "Preview Sync shows what would be created or updated. Then click Sync to ScalePad CS."
+      }
     ],
-    expect: ['Run it again any time: changed items are updated and nothing is duplicated.'],
+    expect: [
+      "Each item becomes an initiative named “code · title”, with its description and treatment in the summary, a status, a priority from its severity, and a budget line when it has a cost. Dated items go in the quarter of their date. Items marked Not applicable are skipped.",
+      "Re-sync finds the initiative by the ControlMap code at the start of its name, so keep that prefix."
+    ],
+    warn: [
+      "Re-sync overwrites the initiative’s name, summary, status, priority and quarter. Budget lines you add are kept."
+    ]
   },
 };
 
@@ -310,7 +410,7 @@ const GUIDE_TOPICS = {
   strategyoverview: { title: 'Strategy Overview', groups: [['Steps', ['so-start']], ['Reference', ['migration-how']]] },
   vanta: { title: 'Vanta → ControlMap', groups: [['Connect', ['vanta-connect']], ['Reference', ['vanta-what']]] },
   drata: { title: 'Drata → ControlMap', groups: [['Connect', ['drata-connect']], ['Reference', ['drata-what']]] },
-  'tenant-migration': { title: 'Tenant migration', groups: [['Steps', ['tenant-start']], ['Reference', ['backup']]] },
+  'tenant-migration': { title: 'ScalePad CS tenant migration', groups: [['Steps', ['tenant-start']], ['Reference', ['backup']]] },
   'client-cleanup': { title: 'Client clean up', groups: [['Steps', ['cleanup-how']]] },
   'template-responses': { title: 'Template response types', groups: [['Steps', ['responses-how']]] },
   'psa-send-to-am': { title: 'Send to Account Manager', groups: [['Overview', ['sam-how']], ['Halo PSA', ['halo-connect', 'halo-test']], ['Autotask PSA', ['at-before', 'at-finish']]] },

@@ -7,7 +7,7 @@ window.MIGRATION_SOURCES = [
   {
     id: 'myitprocess',
     name: 'MyITProcess',
-    tagline: 'Review templates, reviews, and roadmaps',
+    tagline: 'Templates, reviews and roadmaps into ScalePad CS',
     description: 'Create assessment templates from your review templates, then migrate each client’s Alignment reviews as assessments and Strategy recommendations as initiatives.',
     fallback: 'MI',
     logo: '../icons/myitprocess-logo.png',
@@ -20,7 +20,7 @@ window.MIGRATION_SOURCES = [
   {
     id: 'propel',
     name: 'Propel Your MSP',
-    tagline: 'Templates, assessments, and roadmaps',
+    tagline: 'Templates, assessments and roadmaps into ScalePad CS',
     description: 'Create assessment and initiative templates from your Propel account, then migrate client assessments and roadmaps into ScalePad CS.',
     fallback: 'PY',
     logo: 'https://www.propelyourmsp.com/wp-content/uploads/2018/12/cropped-Propel-Your-MSP-Icon-square.png',
@@ -32,7 +32,7 @@ window.MIGRATION_SOURCES = [
   {
     id: 'strategyoverview',
     name: 'Strategy Overview',
-    tagline: 'Strategy templates, assessments, and roadmaps',
+    tagline: 'Templates, reports and roadmaps into ScalePad CS',
     description: 'Create assessment templates from your strategy templates, then migrate each client’s latest assessments, IT Plan and initiatives into ScalePad CS.',
     fallback: 'SO',
     logo: 'https://www.strategyoverview.com/wp-content/uploads/2026/08/so-symbol-white.svg',
@@ -45,7 +45,7 @@ window.MIGRATION_SOURCES = [
   {
     id: 'vciotoolbox',
     name: 'vCIO Toolbox',
-    tagline: 'vCIO planning and client strategy',
+    tagline: 'vCIO planning and strategy into ScalePad CS',
     description: 'Capture vCIO planning, assessments, and client strategy data from vCIO Toolbox pages.',
     fallback: 'vC',
     logo: 'https://www.n-able.com/wp-content/uploads/2024/10/logo-vCiO-v1.png',
@@ -113,8 +113,8 @@ window.SCALEPAD_UTILITIES = [
   {
     id: 'tenant-migration',
     product: 'scalepad-cs',
-    name: 'Tenant migration',
-    description: 'Copy client data between two ScalePad tenants with a tracked run.',
+    name: 'ScalePad CS tenant migration',
+    description: 'Copy account setup and client data from one ScalePad CS tenant into another.',
     icon: 'swap',
     status: 'ready',
   },
@@ -146,8 +146,8 @@ window.SCALEPAD_UTILITIES = [
   {
     id: 'controlmap-tenant',
     product: 'controlmap',
-    name: 'Tenant migration',
-    description: 'Copy a client’s compliance content from one ControlMap tenant into another.',
+    name: 'ControlMap tenant migration',
+    description: 'Copy a client’s controls, policies, procedures, governance and assessment answers into another ControlMap tenant.',
     icon: 'swap',
     status: 'ready',
   },
@@ -155,7 +155,7 @@ window.SCALEPAD_UTILITIES = [
     id: 'controlmap-sync',
     product: 'controlmap',
     name: 'Workstream sync',
-    description: 'Review ControlMap risks and action items, then sync priorities into ScalePad CS.',
+    description: 'Turn ControlMap risks and action items into initiatives on the client’s ScalePad CS roadmap.',
     icon: 'grid',
     status: 'ready',
   },
