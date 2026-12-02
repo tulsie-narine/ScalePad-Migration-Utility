@@ -79,6 +79,168 @@ function shorten(value, length) {
   return text.length > length ? text.slice(0, length - 1).trim() + '…' : text;
 }
 
+// ---------- guides (content in guides.js) ----------
+
+const GUIDE_PROGRESS_KEY = 'guideProgress';
+function guideProgress() { try { return JSON.parse(localStorage.getItem(GUIDE_PROGRESS_KEY) || '{}'); } catch { return {}; } }
+function setGuideStep(id, i, done) {
+  const all = guideProgress(); const set = new Set(all[id] || []);
+  done ? set.add(i) : set.delete(i);
+  all[id] = [...set];
+  try { localStorage.setItem(GUIDE_PROGRESS_KEY, JSON.stringify(all)); } catch { /* private window */ }
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); showToast('Copied “' + shorten(text, 40) + '”'); } catch { showToast('Copy failed. Select the text instead.'); }
+}
+
+function guidePath(path) {
+  return h('div', { class: 'g-path', 'aria-label': 'Where: ' + path.join(' › ') },
+    ...path.flatMap((p, i) => [i ? h('span', { class: 'g-sep', 'aria-hidden': 'true', text: '›' }) : '', h('span', { class: 'g-crumb', text: p })]));
+}
+
+function guideValues(values) {
+  return h('dl', { class: 'g-values' }, ...values.flatMap(([label, value]) => [
+    h('dt', { text: label }),
+    h('dd', {}, h('button', { class: 'g-copy', type: 'button', title: 'Copy', onclick: () => copyText(value) }, h('span', { text: value }), icon('copy'))),
+  ]));
+}
+
+function guideNote(kind, text) {
+  return h('div', { class: 'g-note g-note-' + kind }, icon(kind === 'warn' ? 'alert' : 'bulb'), h('p', { text: text }));
+}
+
+function guideImage(img) {
+  const src = chrome.runtime.getURL('guides/' + img.src);
+  return h('button', { class: 'g-shot', type: 'button', title: 'Enlarge', onclick: () => openLightbox(src, img.alt) }, h('img', { src, alt: img.alt || '', loading: 'lazy' }));
+}
+
+function openLightbox(src, alt) {
+  const close = () => box.remove();
+  const box = h('div', { class: 'g-lightbox', role: 'dialog', 'aria-label': alt || 'Screenshot', onclick: close }, h('img', { src, alt: alt || '' }));
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  document.body.appendChild(box);
+}
+
+function guideStep(id, step, i, done, open, onToggle) {
+  const body = h('div', { class: 'g-step-body' },
+    step.path ? guidePath(step.path) : '',
+    step.body ? h('p', { text: step.body }) : '',
+    step.values ? guideValues(step.values) : '',
+    step.img ? guideImage(step.img) : '',
+    step.tip ? guideNote('tip', step.tip) : '',
+    step.warn ? guideNote('warn', step.warn) : '',
+    h('button', { class: 'btn btn-secondary btn-sm g-done', type: 'button', onclick: () => onToggle(i, !done) }, done ? 'Mark not done' : 'Done, next step'));
+  const head = h('button', { class: 'g-step-head', type: 'button', 'aria-expanded': String(open) },
+    h('span', { class: 'g-num' + (done ? ' is-done' : '') }, done ? icon('check') : String(i + 1)),
+    h('span', { class: 'g-step-title', text: step.t }),
+    icon('chevron'));
+  const item = h('li', { class: 'g-step' + (open ? ' is-open' : '') + (done ? ' is-done' : '') }, head, body);
+  head.addEventListener('click', () => {
+    const nowOpen = !item.classList.contains('is-open');
+    item.classList.toggle('is-open', nowOpen);
+    head.setAttribute('aria-expanded', String(nowOpen));
+  });
+  return item;
+}
+
+function guideExtras(g) {
+  return [
+    g.expect?.length ? h('div', { class: 'g-block' }, h('h3', { text: 'What to expect' }), h('ul', { class: 'g-list' }, ...g.expect.map((x) => h('li', { text: x })))) : '',
+    ...(g.warn || []).map((w) => guideNote('warn', w)),
+    g.trouble?.length ? h('div', { class: 'g-block' }, h('h3', { text: 'If something’s off' }),
+      ...g.trouble.map(([q, a]) => h('details', { class: 'g-faq' }, h('summary', {}, icon('chevron'), h('span', { text: q })), h('p', { text: a })))) : '',
+  ];
+}
+
+/** The steps of one guide; re-renders itself when a step is ticked. */
+function guideBody(id) {
+  const g = GUIDES[id];
+  const wrap = h('div', { class: 'g-body' });
+  const draw = (openIdx) => {
+    const done = new Set(guideProgress()[id] || []);
+    const first = g.steps ? g.steps.findIndex((_, i) => !done.has(i)) : -1;
+    const open = openIdx ?? first;
+    const onToggle = (i, val) => {
+      setGuideStep(id, i, val);
+      const next = val ? g.steps.findIndex((_, j) => j > i && !(guideProgress()[id] || []).includes(j)) : i;
+      draw(next);
+      wrap.dispatchEvent(new CustomEvent('guideprogress', { bubbles: true }));
+    };
+    wrap.replaceChildren(
+      g.intro ? h('p', { class: 'g-intro', text: g.intro }) : '',
+      g.steps ? h('ol', { class: 'g-steps' }, ...g.steps.map((s, i) => guideStep(id, s, i, done.has(i), i === open, onToggle))) : '',
+      ...guideExtras(g));
+  };
+  draw();
+  return wrap;
+}
+
+function guideMeta(g) {
+  return [g.where, g.steps ? g.steps.length + ' steps' : '', g.minutes ? '~' + g.minutes + ' min' : ''].filter(Boolean).join(' · ');
+}
+
+function guideProgressPill(id) {
+  const g = GUIDES[id];
+  if (!g.steps) return '';
+  const n = (guideProgress()[id] || []).filter((i) => i < g.steps.length).length;
+  return h('span', { class: 'g-pill' + (n === g.steps.length ? ' is-complete' : ''), text: n === g.steps.length ? 'Done' : n + ' / ' + g.steps.length });
+}
+
+/** An inline, collapsible guide card. collapsed defaults to "all steps done". */
+function guideCard(id, { collapsed } = {}) {
+  const g = GUIDES[id];
+  if (!g) return '';
+  const all = g.steps && (guideProgress()[id] || []).length >= g.steps.length;
+  const card = h('details', { class: 'card guide' });
+  card.open = collapsed == null ? !all : !collapsed;
+  const pillSlot = h('span', {}, guideProgressPill(id));
+  card.append(
+    h('summary', { class: 'g-head' },
+      h('span', { class: 'g-icon' }, icon('book')),
+      h('span', { class: 'g-titles' }, h('span', { class: 'g-title', text: g.title }), h('span', { class: 'g-meta', text: guideMeta(g) })),
+      pillSlot, icon('chevron')),
+    guideBody(id));
+  card.addEventListener('guideprogress', () => pillSlot.replaceChildren(guideProgressPill(id)));
+  return card;
+}
+
+function helpButton(topic) {
+  if (!GUIDE_TOPICS[topic]) return '';
+  return h('button', { class: 'help-btn', type: 'button', title: 'Help and setup guides', 'aria-label': 'Help and setup guides', onclick: () => openHelp(topic) }, icon('help'));
+}
+
+/** Slide-over Help drawer: every guide for a tool, searchable. */
+function openHelp(topic) {
+  document.querySelector('.help-drawer')?.remove();
+  const t = GUIDE_TOPICS[topic];
+  const list = h('div', { class: 'help-list' });
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search these guides', 'aria-label': 'Search guides' });
+  const text = (id) => { const g = GUIDES[id]; return JSON.stringify(g).toLowerCase(); };
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const groups = t.groups.map(([name, ids]) => [name, ids.filter((id) => GUIDES[id] && (!q || text(id).includes(q)))]).filter(([, ids]) => ids.length);
+    list.replaceChildren(...(groups.length ? groups.flatMap(([name, ids]) => [
+      h('h3', { class: 'help-group', text: name }),
+      ...ids.map((id) => guideCard(id, { collapsed: !q && !(ids.length === 1 && groups.length === 1) })),
+    ]) : [h('p', { class: 'muted', text: 'Nothing matches “' + search.value + '”.' })]));
+  };
+  search.addEventListener('input', draw);
+  const close = () => { drawer.classList.remove('is-open'); setTimeout(() => drawer.remove(), 180); };
+  const drawer = h('div', { class: 'help-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Help: ' + t.title },
+    h('div', { class: 'help-scrim', onclick: close }),
+    h('aside', { class: 'help-panel' },
+      h('header', { class: 'help-head' },
+        h('div', {}, h('span', { class: 'eyebrow', text: 'Help' }), h('h2', { text: t.title })),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close help', onclick: close }, icon('close'))),
+      h('div', { class: 'help-search' }, search),
+      list));
+  drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  document.body.appendChild(drawer);
+  draw();
+  requestAnimationFrame(() => { drawer.classList.add('is-open'); search.focus(); });
+}
+
 function showToast(message) {
   const toast = $('toast');
   toast.textContent = message;
@@ -649,7 +811,8 @@ function renderUtility() {
       h('div', { class: 'title' },
         productById(utility.product) ? h('span', { class: 'eyebrow', text: productById(utility.product).name }) : '',
         h('h1', { id: 'utilityTitle', text: utility.name }),
-        h('p', { text: utility.description }))),
+        h('p', { text: utility.description })),
+      helpButton(utility.id)),
   ];
   const body = isConnected() ? (UTILITY_RENDERERS[utility.id] || (() => ''))() : connectCallout();
   $('utilityDetail').replaceChildren(...head, body);
@@ -844,12 +1007,7 @@ function renderPsaAutotask() {
     h('input', { id, class: 'input', type, autocomplete: 'off', spellcheck: 'false', value: value || '', placeholder: placeholder || '' }),
     help ? h('span', { class: 'field-help', text: help }) : '');
 
-  const before = h('section', { class: 'card' },
-    h('h2', { class: 'card-title', text: 'Before you start (in Autotask)' }),
-    h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 0' },
-      h('li', { text: 'Admin › Account Settings & Users › Resources/Users (HR) › Security Levels: copy “API User (system) (API-only)”, name it “ScalePad CS API User (webhooks)”, tick Can create Webhooks (maximum 5).' }),
-      h('li', { text: 'Admin › Resources (Users) › New › New API User on that security level. Generate the key and secret, set the API Tracking Identifier to Custom (Internal Integration), and add every line of business that should use the button.' }),
-      h('li', { text: 'In Cloudflare: My Profile › API Tokens › Create Token › “Edit Cloudflare Workers” template, scoped to your account. Copy the token and your Account ID.' })));
+  const before = guideCard('at-before', connected ? { collapsed: true } : {});
 
   const connectCard = h('section', { class: 'card' },
     h('h2', { class: 'card-title', text: connected ? 'Autotask and Cloudflare connected' : 'Connect Autotask and Cloudflare' }),
@@ -896,13 +1054,7 @@ function renderPsaAutotask() {
   const healthBox = (hd) => hd ? h('div', { class: 'callout callout-info', style: 'display:block' }, h('strong', { text: 'Worker health' }),
     h('p', { class: 'muted small', text: 'Secrets loaded: ' + flag(Object.values(hd.secrets || {}).every(Boolean)) + ' · Autotask: ' + flag(hd.autotaskOk) + ' · ScalePad: ' + flag(hd.scalepadOk) + (hd.match !== undefined ? ' · Client match: ' + (hd.match ? hd.match.label : 'none') : '') })) : '';
 
-  const after = a.result ? h('section', { class: 'card' },
-    h('h2', { class: 'card-title', text: 'Finish in Autotask, then test' }),
-    h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 0' },
-      h('li', { text: 'Admin › Features & Settings › Service Desk (Tickets) › Ticket Categories: for each category that should use the button, Edit › Details › Sections & Fields, and make “' + 'Assign ScalePad CS task to”, “Note for Account Manager” and “Send to ScalePad CS” visible. Save & Close.' }),
-      h('li', { text: 'Open a ticket for a company that exists in both systems, set the role, write a note, set Send to ScalePad CS to Send, and save.' }),
-      h('li', { text: 'Within about a minute an Internal Only note from the API user confirms the task, and the trigger and note fields are cleared.' }),
-      h('li', { text: 'Check the client’s Tasks in ScalePad CS. Run Health check here if nothing happens.' }))) : '';
+  const after = a.result ? guideCard('at-finish', { collapsed: false }) : '';
 
   return h('div', {},
     before, connectCard, readiness,
@@ -941,10 +1093,6 @@ function renderPsaSendToAm() {
           h('button', { class: 'btn btn-secondary btn-sm', type: 'button', disabled: p.busy, onclick: psaHaloScan }, 'Check again'),
           h('button', { class: 'link-btn', type: 'button', onclick: async () => { await send({ type: 'HALO_SETUP_DISCONNECT' }); state.psaAm = null; rerenderPsa(); } }, 'Disconnect')))
       : h('div', {},
-        h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 10px' },
-          h('li', { text: 'In Halo, open Configuration › Integrations › Halo API › View Applications › New.' }),
-          h('li', { text: 'Authentication: Client ID and Secret (Services). Agent to log in as: an admin agent. Permissions: all.' }),
-          h('li', { text: 'Save, copy the client ID and secret (shown once), and paste them below.' })),
         h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'psaHaloUrl', text: 'Halo address' }),
           h('input', { id: 'psaHaloUrl', class: 'input', type: 'url', placeholder: 'https://yourcompany.halopsa.com', value: p.url })),
         h('div', { class: 'field' }, h('label', { class: 'field-label', for: 'psaHaloId', text: 'Client ID' }),
@@ -994,17 +1142,11 @@ function renderPsaSendToAm() {
       h('ul', { class: 'run-warnings' }, ...data.plan.map((x) => h('li', { text: x.step + ': ' + x.what }))),
       ...(data.notes || []).map((n) => h('p', { class: 'muted small', text: n }))));
 
-  const testCard = p.result ? h('section', { class: 'card' },
-    h('h2', { class: 'card-title', text: 'Test it on one ticket' }),
-    h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 0' },
-      h('li', { text: 'Open a ticket for a client that exists in both Halo and ScalePad CS, on one of the ticket types you chose.' }),
-      h('li', { text: 'Click Send to Account Manager, write a short note, pick a role and save.' }),
-      h('li', { text: 'In Halo, open Configuration › Integrations › Custom Integrations › Integration Runbooks › ' + 'Send to Account Manager - ScalePad CS Task › Log. The run should end in Success.' }),
-      h('li', { text: 'In ScalePad CS, open that client’s Tasks: the task carries the note, the ticket number and a link back, assigned to the person in that role.' }),
-      h('li', { text: 'If the log shows 401 at the client lookup, paste the ScalePad API key into the ScalePad API integration in Halo (Value next to x-api-key).' }))) : '';
+  const testCard = p.result ? guideCard('halo-test', { collapsed: false }) : '';
 
   return h('div', {},
     picker,
+    connected ? '' : guideCard('halo-connect'),
     connectCard,
     readiness,
     p.plan ? planBox('Preview: nothing has been changed yet', p.plan) : '',
@@ -2578,11 +2720,6 @@ const GRC_SOURCES = {
   vanta: {
     msg: 'VANTA',
     regions: [['us', 'US, EU or AU (api.vanta.com)', 'https://api.vanta.com/*'], ['gov', 'Vanta for Government (api.vanta-gov.com)', 'https://api.vanta-gov.com/*']],
-    steps: [
-      'In Vanta, open Settings → Developer Console (needs a Vanta admin).',
-      'Create an application for this migration only, with the read-only scope vanta-api.all:read.',
-      'Paste its client ID and secret below. Delete the application in Vanta when the migration is done.',
-    ],
     fields: [['clientId', 'Client ID', 'text'], ['clientSecret', 'Client secret', 'password']],
     secretHelp: 'Kept in memory for this browser session only, never saved to disk. Vanta allows one active login per application, so don’t reuse an app another tool depends on.',
     connectedText: (s) => (s.frameworks ?? '?') + ' framework(s) available. The connection lasts for this browser session only.',
@@ -2595,11 +2732,6 @@ const GRC_SOURCES = {
   drata: {
     msg: 'DRATA',
     regions: [['na', 'North America (public-api.drata.com)', 'https://public-api.drata.com/*'], ['eu', 'Europe (public-api.eu.drata.com)', 'https://public-api.eu.drata.com/*'], ['apac', 'Asia Pacific (public-api.apac.drata.com)', 'https://public-api.apac.drata.com/*']],
-    steps: [
-      'In Drata, open Settings → API Keys and click Create API Key.',
-      'Choose the "All read" access level and a short expiry. The key is shown once.',
-      'Paste it below. Revoke the key in Drata when the migration is done.',
-    ],
     fields: [['apiKey', 'API key', 'password']],
     secretHelp: 'Kept in memory for this browser session only, never saved to disk.',
     connectedText: (s) => (s.workspaces ?? '?') + ' workspace(s) available. The connection lasts for this browser session only.',
@@ -2780,7 +2912,6 @@ function renderGrcSource(source) {
         h('p', { class: 'muted', text: cfg.connectedText(g.status) }),
         h('button', { class: 'link-btn', type: 'button', onclick: () => grcDisconnect(id) }, 'Disconnect ' + source.name))
       : h('div', {},
-        h('ol', { class: 'muted small', style: 'padding-left:18px;margin:4px 0 10px' }, ...cfg.steps.map((s) => h('li', { text: s }))),
         h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Region' }), region),
         ...cfg.fields.map(([key, label, kind], i) => h('div', { class: 'field' },
           h('label', { class: 'field-label', for: 'grc-' + id + '-' + key, text: label }),
@@ -2866,6 +2997,7 @@ function renderGrcSource(source) {
     ...detailHeader(source),
     stepper(stepNames, current),
     isConnected() ? '' : connectCallout(),
+    connected ? '' : guideCard(id + '-connect'),
     connectCard,
     chooseCard,
     preflightBox,
@@ -2884,6 +3016,7 @@ function detailHeader(source) {
       makeLogo(source, 'lg'),
       h('div', { class: 'title' }, h('h1', { id: 'sourceTitle', text: source.name }), h('p', { text: source.tagline })),
       statusChip(source.status),
+      helpButton(source.id),
     ),
   ];
 }
