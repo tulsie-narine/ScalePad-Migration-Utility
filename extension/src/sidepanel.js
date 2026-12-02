@@ -99,11 +99,19 @@ function guidePath(path) {
     ...path.flatMap((p, i) => [i ? h('span', { class: 'g-sep', 'aria-hidden': 'true', text: '›' }) : '', h('span', { class: 'g-crumb', text: p })]));
 }
 
+// Only text the user types (marked 'copy') gets a copy button; settings to pick are shown plain.
 function guideValues(values) {
-  return h('dl', { class: 'g-values' }, ...values.flatMap(([label, value]) => [
+  return h('dl', { class: 'g-values' }, ...values.flatMap(([label, value, copy]) => [
     h('dt', { text: label }),
-    h('dd', {}, h('button', { class: 'g-copy', type: 'button', title: 'Copy', onclick: () => copyText(value) }, h('span', { text: value }), icon('copy'))),
+    h('dd', {}, copy === 'copy'
+      ? h('button', { class: 'g-copy', type: 'button', title: 'Copy', onclick: () => copyText(value) }, h('span', { text: value }), icon('copy'))
+      : h('span', { class: 'g-val', text: value })),
   ]));
+}
+
+function guideMapping(m) {
+  return h('div', { class: 'g-block' }, h('h3', { text: m.title }),
+    h('table', { class: 'g-map' }, h('tbody', {}, ...m.rows.map(([a, b]) => h('tr', {}, h('th', { scope: 'row', text: a }), h('td', {}, h('span', { class: 'g-arrow', 'aria-hidden': 'true', text: '→' }), b))))));
 }
 
 function guideNote(kind, text) {
@@ -146,6 +154,7 @@ function guideStep(id, step, i, done, open, onToggle) {
 
 function guideExtras(g) {
   return [
+    g.mapping ? guideMapping(g.mapping) : '',
     g.expect?.length ? h('div', { class: 'g-block' }, h('h3', { text: 'What to expect' }), h('ul', { class: 'g-list' }, ...g.expect.map((x) => h('li', { text: x })))) : '',
     ...(g.warn || []).map((w) => guideNote('warn', w)),
     g.trouble?.length ? h('div', { class: 'g-block' }, h('h3', { text: 'If something’s off' }),
@@ -187,22 +196,50 @@ function guideProgressPill(id) {
   return h('span', { class: 'g-pill' + (n === g.steps.length ? ' is-complete' : ''), text: n === g.steps.length ? 'Done' : n + ' / ' + g.steps.length });
 }
 
-/** An inline, collapsible guide card. collapsed defaults to "all steps done". */
-function guideCard(id, { collapsed } = {}) {
+function guideDone(id) {
+  const g = GUIDES[id];
+  return !!g.steps && (guideProgress()[id] || []).filter((i) => i < g.steps.length).length >= g.steps.length;
+}
+
+/** The guide's marker: a start pin, a green pin with a tick when done, an info pin for articles. */
+function guidePin(id) {
+  const g = GUIDES[id];
+  const kind = !g.steps ? 'info' : guideDone(id) ? 'done' : 'start';
+  return h('span', { class: 'g-pin g-pin-' + kind, 'aria-hidden': 'true' }, icon('pin-' + kind));
+}
+
+const GUIDE_OPEN_KEY = 'guideOpen';
+function guideOpenPref(id) { try { return JSON.parse(localStorage.getItem(GUIDE_OPEN_KEY) || '{}')[id]; } catch { return undefined; } }
+function setGuideOpenPref(id, open) {
+  try { const all = JSON.parse(localStorage.getItem(GUIDE_OPEN_KEY) || '{}'); all[id] = open; localStorage.setItem(GUIDE_OPEN_KEY, JSON.stringify(all)); } catch { /* private window */ }
+}
+
+/**
+ * A collapsible guide card. Inline cards (remember) keep the open/closed state the user last chose;
+ * otherwise a guide starts open until all its steps are done. collapsed forces the starting state.
+ */
+function guideCard(id, { collapsed, remember = false } = {}) {
   const g = GUIDES[id];
   if (!g) return '';
-  const all = g.steps && (guideProgress()[id] || []).length >= g.steps.length;
+  const pref = remember ? guideOpenPref(id) : undefined;
   const card = h('details', { class: 'card guide' });
-  card.open = collapsed == null ? !all : !collapsed;
+  card.open = collapsed != null ? !collapsed : pref != null ? pref : !guideDone(id) && !!g.steps;
   const pillSlot = h('span', {}, guideProgressPill(id));
+  const pinSlot = h('span', { class: 'g-pin-slot' }, guidePin(id));
   card.append(
     h('summary', { class: 'g-head' },
-      h('span', { class: 'g-icon' }, icon('book')),
+      pinSlot,
       h('span', { class: 'g-titles' }, h('span', { class: 'g-title', text: g.title }), h('span', { class: 'g-meta', text: guideMeta(g) })),
       pillSlot, icon('chevron')),
     guideBody(id));
-  card.addEventListener('guideprogress', () => pillSlot.replaceChildren(guideProgressPill(id)));
+  card.addEventListener('guideprogress', () => { pillSlot.replaceChildren(guideProgressPill(id)); pinSlot.replaceChildren(guidePin(id)); });
+  if (remember) card.addEventListener('toggle', () => setGuideOpenPref(id, card.open));
   return card;
+}
+
+/** The guide that sits at the top of a tool, if it has one. */
+function inlineGuide(topic) {
+  return GUIDE_INLINE[topic] ? guideCard(GUIDE_INLINE[topic], { remember: true }) : '';
 }
 
 function helpButton(topic) {
@@ -815,7 +852,7 @@ function renderUtility() {
       helpButton(utility.id)),
   ];
   const body = isConnected() ? (UTILITY_RENDERERS[utility.id] || (() => ''))() : connectCallout();
-  $('utilityDetail').replaceChildren(...head, body);
+  $('utilityDetail').replaceChildren(...head, isConnected() ? inlineGuide(utility.id) : '', body);
   if (!isConnected()) clearActionBar();
 }
 
@@ -1007,7 +1044,7 @@ function renderPsaAutotask() {
     h('input', { id, class: 'input', type, autocomplete: 'off', spellcheck: 'false', value: value || '', placeholder: placeholder || '' }),
     help ? h('span', { class: 'field-help', text: help }) : '');
 
-  const before = guideCard('at-before', connected ? { collapsed: true } : {});
+  const before = guideCard('at-before', { remember: true });
 
   const connectCard = h('section', { class: 'card' },
     h('h2', { class: 'card-title', text: connected ? 'Autotask and Cloudflare connected' : 'Connect Autotask and Cloudflare' }),
@@ -1146,7 +1183,7 @@ function renderPsaSendToAm() {
 
   return h('div', {},
     picker,
-    connected ? '' : guideCard('halo-connect'),
+    connected ? '' : guideCard('halo-connect', { remember: true }),
     connectCard,
     readiness,
     p.plan ? planBox('Preview: nothing has been changed yet', p.plan) : '',
@@ -2482,7 +2519,9 @@ function renderSettings() {
     h('span', { class: 'field-help', style: 'margin-top:8px', text: 'Importing merges records (entries already in this browser win) and asks before applying settings. Files from the older “Export record” still import.' }),
   );
 
-  body.replaceChildren(apiCard, defaultsCard, accessCard, ledgerCard);
+  body.replaceChildren(inlineGuide('settings'), apiCard, defaultsCard, accessCard, ledgerCard);
+  const settingsHead = document.querySelector('#settingsView .page-head');
+  if (settingsHead && !settingsHead.querySelector('.help-btn')) { settingsHead.classList.add('has-help'); settingsHead.appendChild(helpButton('settings')); }
 }
 
 const BACKUP_LABELS = {
@@ -2997,7 +3036,7 @@ function renderGrcSource(source) {
     ...detailHeader(source),
     stepper(stepNames, current),
     isConnected() ? '' : connectCallout(),
-    connected ? '' : guideCard(id + '-connect'),
+    connected ? '' : guideCard(id + '-connect', { remember: true }),
     connectCard,
     chooseCard,
     preflightBox,
@@ -3018,6 +3057,7 @@ function detailHeader(source) {
       statusChip(source.status),
       helpButton(source.id),
     ),
+    inlineGuide(source.id),
   ];
 }
 
