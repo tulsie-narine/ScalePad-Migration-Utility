@@ -216,14 +216,14 @@ function setGuideOpenPref(id, open) {
 
 /**
  * A collapsible guide card. Inline cards (remember) keep the open/closed state the user last chose;
- * otherwise a guide starts open until all its steps are done. collapsed forces the starting state.
+ * every guide starts minimized. collapsed forces the starting state.
  */
 function guideCard(id, { collapsed, remember = false } = {}) {
   const g = GUIDES[id];
   if (!g) return '';
   const pref = remember ? guideOpenPref(id) : undefined;
   const card = h('details', { class: 'card guide' });
-  card.open = collapsed != null ? !collapsed : pref != null ? pref : !guideDone(id) && !!g.steps;
+  card.open = collapsed != null ? !collapsed : pref === true;
   const pillSlot = h('span', {}, guideProgressPill(id));
   const pinSlot = h('span', { class: 'g-pin-slot' }, guidePin(id));
   card.append(
@@ -259,7 +259,7 @@ function openHelp(topic) {
     const groups = t.groups.map(([name, ids]) => [name, ids.filter((id) => GUIDES[id] && (!q || text(id).includes(q)))]).filter(([, ids]) => ids.length);
     list.replaceChildren(...(groups.length ? groups.flatMap(([name, ids]) => [
       h('h3', { class: 'help-group', text: name }),
-      ...ids.map((id) => guideCard(id, { collapsed: !q && !(ids.length === 1 && groups.length === 1) })),
+      ...ids.map((id) => guideCard(id, { collapsed: !q })),
     ]) : [h('p', { class: 'muted', text: 'Nothing matches “' + search.value + '”.' })]));
   };
   search.addEventListener('input', draw);
@@ -1091,7 +1091,7 @@ function renderPsaAutotask() {
   const healthBox = (hd) => hd ? h('div', { class: 'callout callout-info', style: 'display:block' }, h('strong', { text: 'Worker health' }),
     h('p', { class: 'muted small', text: 'Secrets loaded: ' + flag(Object.values(hd.secrets || {}).every(Boolean)) + ' · Autotask: ' + flag(hd.autotaskOk) + ' · ScalePad: ' + flag(hd.scalepadOk) + (hd.match !== undefined ? ' · Client match: ' + (hd.match ? hd.match.label : 'none') : '') })) : '';
 
-  const after = a.result ? guideCard('at-finish', { collapsed: false }) : '';
+  const after = a.result ? guideCard('at-finish', { remember: true }) : '';
 
   return h('div', {},
     before, connectCard, readiness,
@@ -1179,7 +1179,7 @@ function renderPsaSendToAm() {
       h('ul', { class: 'run-warnings' }, ...data.plan.map((x) => h('li', { text: x.step + ': ' + x.what }))),
       ...(data.notes || []).map((n) => h('p', { class: 'muted small', text: n }))));
 
-  const testCard = p.result ? guideCard('halo-test', { collapsed: false }) : '';
+  const testCard = p.result ? guideCard('halo-test', { remember: true }) : '';
 
   return h('div', {},
     picker,
