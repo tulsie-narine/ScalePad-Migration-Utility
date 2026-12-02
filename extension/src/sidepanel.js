@@ -366,7 +366,7 @@ function mountActionBar(bar) {
 function renderRail() {
   const rail = $('railSources');
   rail.replaceChildren();
-  for (const source of orderedSources()) {
+  for (const source of visibleSources(orderedSources())) {
     const button = h('button', {
       class: 'rail-source',
       type: 'button',
@@ -485,7 +485,9 @@ function moveSource(id, delta) {
 
 function renderSourceCards(detected) {
   const reordering = !!state.reordering;
-  const list = orderedSources();
+  const all = orderedSources();
+  // Reordering always shows every source; otherwise only the ones the user picked (if any).
+  const list = reordering ? all : visibleSources(all);
 
   // Header action: Reorder / Done, plus Reset while reordering.
   const head = document.querySelector('#sourcesHeading')?.parentElement;
@@ -499,6 +501,11 @@ function renderSourceCards(detected) {
   }
 
   if (!reordering) {
+    const toggle = experienceToggle(list.length, all.length, () => renderSourceCards(detectedSource()));
+    if (!list.length) {
+      $('sourceCards').replaceChildren(h('p', { class: 'muted small exp-empty', text: 'You didn’t pick any migrations.' }), toggle);
+      return;
+    }
     $('sourceCards').replaceChildren(...list.map((source) => h('button', {
       class: 'source-card' + (detected?.id === source.id ? ' is-detected' : ''),
       type: 'button',
@@ -507,7 +514,7 @@ function renderSourceCards(detected) {
     makeLogo(source),
     h('span', {}, h('strong', { text: source.name }), h('small', { text: source.tagline })),
     detected?.id === source.id ? h('span', { class: 'chip chip-success', text: 'Detected' }) : statusChip(source.status),
-    )));
+    )), toggle);
     return;
   }
 
@@ -565,8 +572,9 @@ function renderUtilities() {
   // Anything without a product, or with one not in the registry, falls to the end under Other.
   const blocks = [];
   const placed = new Set();
+  const shown = visibleUtilities(UTILITIES);
   for (const product of PRODUCTS) {
-    const mine = UTILITIES.filter((u) => u.product === product.id);
+    const mine = shown.filter((u) => u.product === product.id);
     if (!mine.length) continue;
     for (const u of mine) placed.add(u.id);
     blocks.push(h('div', { class: 'util-group-head' },
@@ -575,11 +583,13 @@ function renderUtilities() {
       h('span', { class: 'util-group-count', text: String(mine.length) })));
     blocks.push(...mine.map(card));
   }
-  const rest = UTILITIES.filter((u) => !placed.has(u.id));
+  const rest = shown.filter((u) => !placed.has(u.id));
   if (rest.length) {
     blocks.push(h('div', { class: 'util-group-head' }, h('span', { class: 'util-group-dot' }), h('span', { text: 'Other' })));
     blocks.push(...rest.map(card));
   }
+  if (!shown.length) blocks.push(h('p', { class: 'muted small exp-empty', text: 'You didn’t pick any utilities.' }));
+  blocks.push(experienceToggle(shown.length, UTILITIES.length, renderUtilities));
   $('utilityList').replaceChildren(...blocks);
 }
 
@@ -2482,7 +2492,7 @@ function renderSettings() {
   });
   const defaultsCard = h('section', { class: 'card', 'aria-labelledby': 'defaultsTitle' },
     h('h2', { id: 'defaultsTitle', class: 'card-title', text: 'Migration defaults' }),
-    h('p', { class: 'muted', text: 'Each migrated item keeps its owner: the person who owns, created or evaluated it in the source is matched to a ScalePad user by email, then by name.' }),
+    h('p', { class: 'muted', text: 'Each migrated item keeps its owner: the person who owns, created or evaluated it in the source is matched to a ScalePad user: by full name for page migrations, by email then name for tenant migrations.' }),
     h('div', { class: 'field' },
       h('label', { class: 'field-label', for: 'evaluatorSelect', text: 'Default assigned user' }),
       evaluator,
@@ -2521,7 +2531,7 @@ function renderSettings() {
     h('span', { class: 'field-help', style: 'margin-top:8px', text: 'Importing merges records (entries already in this browser win) and asks before applying settings. Files from the older “Export record” still import.' }),
   );
 
-  body.replaceChildren(inlineGuide('settings'), apiCard, defaultsCard, accessCard, ledgerCard);
+  body.replaceChildren(inlineGuide('settings'), apiCard, defaultsCard, experienceCard(), accessCard, ledgerCard);
   const settingsHead = document.querySelector('#settingsView .page-head');
   if (settingsHead && !settingsHead.querySelector('.help-btn')) { settingsHead.classList.add('has-help'); settingsHead.appendChild(helpButton('settings')); }
 }
@@ -2561,6 +2571,7 @@ function importLedger() {
     const parts = [
       s.evaluateUserId ? 'default assigned user' : null,
       s.uiPrefs?.sourceOrder?.length ? 'source order' : null,
+      s.uiPrefs?.experience?.done && !s.uiPrefs.experience.all ? 'your picked tools' : null,
       Object.keys(s).some((k) => k.startsWith('propelClientMap')) ? 'saved client matches' : null,
     ].filter(Boolean);
     const applySettings = parts.length
@@ -4599,6 +4610,8 @@ chrome.runtime.onMessage.addListener((message) => {
   state.config = configResponse.data || {};
   await loadAccess();
   renderHome();
+  // First run: offer to personalize. Skipping shows everything, and the question isn't asked again.
+  if (!state.prefs?.experience) openPersonalize();
   verifyConnection(false);
   await refreshContext({ silent: true });
 })();

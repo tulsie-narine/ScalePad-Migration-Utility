@@ -125,6 +125,7 @@ const GUIDES = {
       { t: 'Choose the default assigned user', body: 'Migrated items keep their owner when a matching ScalePad user exists. This user is used only when there’s no match.' },
       { t: 'Allow source access when asked', body: 'The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.' },
       { t: 'Arrange the sources (optional)', path: ['Home', 'Migrate from', 'Reorder'], body: 'Drag the sources or use the arrows. The order applies to the side rail too and is saved in backups.' },
+      { t: 'Show only your tools (optional)', path: ['Settings', 'Personalize'], body: 'Answer a few questions and the panel shows just the migrations and utilities you use. Show all, under any list, brings everything back for the session. The site you’re on always shows.' },
     ],
     warn: ['The API key is stored only in this browser profile and sent only to api.scalepad.com.'],
   },

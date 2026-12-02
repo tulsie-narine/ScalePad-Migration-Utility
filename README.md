@@ -104,6 +104,7 @@ Open **Settings** (the gear at the bottom of the side rail).
 2. **Choose the default assigned user.** Each migrated item keeps its owner when a matching ScalePad user exists (page migrations match by full name; tenant migrations by email, then name). This user is used only when there is no match.
 3. **Allow source access.** The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.
 4. **Arrange the sources (optional).** On the home screen, click **Reorder** next to *Migrate from*, then drag the sources or use the arrows. The order is saved in this browser, applies to the side rail too, and is included in backups. **Reset** restores the default order.
+5. **Show only your tools (optional).** The first time the panel opens, **Make it yours** asks what you work with and shows just those migrations and utilities. **Skip, show everything** keeps every tool. Change it any time in **Settings › Personalize**; **Show all** under any list brings everything back for the session, and the site you're on always shows. Your picks are saved in backups.
 
 <br clear="right">
 
