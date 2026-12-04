@@ -227,6 +227,45 @@ const GUIDES = {
     mapping: { title: 'Grade mapping', rows: [['Healthy', 'Satisfactory'], ['Warning', 'Needs attention'], ['Danger', 'At risk'], ['Not Applicable', 'Not applicable'], ['In Progress', 'Satisfactory when green, otherwise Needs attention'], ['Question / Hidden', 'Left unanswered']] },
   },
 
+  'lci-start': {
+    title: 'Compare Lifecycle Insights with ScalePad CS',
+    where: 'In Lifecycle Insights, ScalePad CS and this panel',
+    minutes: 10,
+    steps: [
+      { t: 'Sign in to both apps', body: 'Open app.lifecycleinsights.io and sign in. Then either add a ScalePad API key in Settings, or open lm.scalepad.com and sign in. Keep the tabs open while the report runs.' },
+      { t: 'Allow page access', body: 'Click Allow Page Access. Chrome asks once for app.lifecycleinsights.io and lm.scalepad.com.' },
+      { t: 'If ScalePad CS was already open, reload it', body: 'The panel reads ScalePad CS with the session of the tab, and picks it up from the page’s own requests. A tab opened before this version was installed needs one reload.' },
+      { t: 'Load clients', body: 'The panel reads LCI’s own client mapping (LCI company → ScalePad CS client), LCI’s migration run history, and the templates of both accounts.' },
+      { t: 'Pick clients and data types, then Compare', body: 'All mapped clients are picked. Filter the list to compare a few. Pause or Stop at any time; a stopped run still reports the clients it finished.' },
+      { t: 'Read and export', body: 'Needs attention lists clients with missing records, differences or errors. Open one for record-by-record detail. Export CSV gives one row per record and per differing field; Printable summary opens a one-page report.' },
+    ],
+    expect: [
+      'Records are paired on natural keys: business reviews by date (then type), recommendations and templates by name, contracts by vendor or description (then end date), asset types by name, assessments by template and date. Names ignore capitals, punctuation and the “Migrated from LCI” suffix LCI adds.',
+      'Each record is Matched, Matched with differences (the fields and both values are listed), Missing in ScalePad CS, or Only in ScalePad CS. LCI’s own migration result for each data type is shown next to it.',
+      'Only in ScalePad CS is normal for records that came from elsewhere, such as PSA-synced agreements and ScalePad CS’s built-in hardware types.',
+      'The last report is kept in this browser, so it’s still there when you reopen the panel.',
+    ],
+    warn: [
+      'Read only: nothing is created, changed or deleted in either app. Migrating what’s missing comes later.',
+      'Assessment scores are calculated differently in the two apps, so a score difference alone doesn’t mean the data is wrong. Compare items answered first.',
+      'LCI’s recurring cost is compared with the initiative’s monthly recurring total, and LCI’s default life in months with the hardware type’s maximum age in years × 12.',
+    ],
+    trouble: [
+      ['Lifecycle Insights refused a request (401)', 'Its sign-in expired. The panel reloads the LCI tab and retries once; if it still fails, sign in again and run the remaining clients.'],
+      ['The ScalePad CS tab needs refreshing', 'Reload lm.scalepad.com, wait for it to finish loading, then try again. Or add an API key in Settings.'],
+      ['A client shows an error', 'Its row in the report says which app and which data type failed. Select just that client and Compare again.'],
+    ],
+    mapping: { title: 'What is compared', rows: [
+      ['Business reviews → Meetings', 'Date, type, status, attendee count, client contact, notes'],
+      ['Recommendations → Initiatives', 'Name, quarter, priority, status, one-time, labor, materials and monthly recurring cost'],
+      ['Contracts → Agreements', 'Name, cost, billing cycle, end date, auto-renew'],
+      ['Asset types → Hardware types', 'Name, default life, replacement cost (the client’s effective settings)'],
+      ['Assessment events → Assessments', 'Template, date, score, items answered, item count'],
+      ['Recommendation templates → Initiative templates', 'Name, one-time cost (account-wide)'],
+      ['Assessment templates → Assessment templates', 'Name, item count (account-wide)'],
+    ] },
+  },
+
   // ---------- GRC (API) sources ----------
   'vanta-what': {
     title: 'What comes across from Vanta',
@@ -409,6 +448,7 @@ const GUIDE_TOPICS = {
   propel: { title: 'Propel Your MSP', groups: [['Steps', ['propel-start']], ['Reference', ['migration-how']]] },
   myitprocess: { title: 'MyITProcess', groups: [['Steps', ['mitp-start']], ['Reference', ['migration-how']]] },
   strategyoverview: { title: 'Strategy Overview', groups: [['Steps', ['so-start']], ['Reference', ['migration-how']]] },
+  lifecycleinsights: { title: 'Lifecycle Insights', groups: [['Steps', ['lci-start']]] },
   vanta: { title: 'Vanta → ControlMap', groups: [['Connect', ['vanta-connect']], ['Reference', ['vanta-what']]] },
   drata: { title: 'Drata → ControlMap', groups: [['Connect', ['drata-connect']], ['Reference', ['drata-what']]] },
   'tenant-migration': { title: 'ScalePad CS tenant migration', groups: [['Steps', ['tenant-start']], ['Reference', ['backup']]] },
@@ -421,7 +461,7 @@ const GUIDE_TOPICS = {
 
 // The guide shown inline at the top of each tool (the PSA, Vanta and Drata pages place their own).
 const GUIDE_INLINE = {
-  settings: 'getting-started', propel: 'propel-start', myitprocess: 'mitp-start', strategyoverview: 'so-start',
+  settings: 'getting-started', propel: 'propel-start', myitprocess: 'mitp-start', strategyoverview: 'so-start', lifecycleinsights: 'lci-start',
   'tenant-migration': 'tenant-start', 'client-cleanup': 'cleanup-how', 'template-responses': 'responses-how',
   'controlmap-tenant': 'cm-tenant-start', 'controlmap-sync': 'cm-sync-how',
 };

@@ -2750,6 +2750,7 @@ function renderSource() {
   if (!source) return setView('home');
   if (ENGINES[source.id]) { useEngine(source.id); renderPropel(source); }
   else if (GRC_SOURCES[source.id]) renderGrcSource(source);
+  else if (source.id === 'lifecycleinsights') renderLciReport(source);
   else renderGenericSource(source);
 }
 

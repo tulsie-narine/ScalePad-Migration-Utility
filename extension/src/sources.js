@@ -43,6 +43,20 @@ window.MIGRATION_SOURCES = [
     status: 'ready',
   },
   {
+    id: 'lifecycleinsights',
+    name: 'Lifecycle Insights',
+    tagline: 'Compare what LCI migrated into ScalePad CS',
+    description: 'A read-only report, per client, of what exists in Lifecycle Insights and whether it reached ScalePad CS: business reviews, recommendations, contracts, asset types, assessments and templates.',
+    fallback: 'LI',
+    logo: '../icons/lci-logo.svg',
+    // Reads LCI through the signed-in app.lifecycleinsights.io tab (lci.js). ScalePad CS is read with
+    // the API key in Settings or, without one, through the signed-in lm.scalepad.com tab.
+    origins: ['https://app.lifecycleinsights.io/*', 'https://lm.scalepad.com/*'],
+    match: /^https:\/\/app\.lifecycleinsights\.io\//i,
+    startUrl: 'https://app.lifecycleinsights.io/dashboard',
+    status: 'building', // report only for now; gap migration comes next
+  },
+  {
     id: 'vciotoolbox',
     name: 'vCIO Toolbox',
     tagline: 'vCIO planning and strategy into ScalePad CS',

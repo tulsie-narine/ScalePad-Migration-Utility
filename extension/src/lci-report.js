@@ -1,0 +1,555 @@
+// Lifecycle Insights → ScalePad CS comparison report (read-only). The engine and the page readers
+// live in lci.js; this file is the panel: connect, pick clients, run (pausable), read the report,
+// export. Loaded before sidepanel.js and uses its helpers (h, icon, send, …) at call time.
+
+const LCIR_STORE_KEY = 'lciReport';
+const LCIR = () => window.LciReconcile;
+
+function lcirState() {
+  if (!state.lcir) {
+    state.lcir = {
+      setup: null, loading: false, error: null, search: '', selected: new Set(), types: new Set(LCIR().TYPES.map((t) => t.id)),
+      tabs: { lci: null, lm: null }, run: null, report: null, openClient: null, view: 'attention', loadedSaved: false,
+    };
+  }
+  return state.lcir;
+}
+
+function rerenderLcir() {
+  if (state.view !== 'source' || state.sourceId !== 'lifecycleinsights') return;
+  const main = $('main');
+  const top = main.scrollTop;
+  renderSource();
+  main.scrollTop = top;
+}
+
+// ---------- tabs and readers ----------
+
+async function lcirFindTabs() {
+  const s = lcirState();
+  const [lci, lm] = await Promise.all([
+    chrome.tabs.query({ url: 'https://app.lifecycleinsights.io/*' }).catch(() => []),
+    chrome.tabs.query({ url: 'https://lm.scalepad.com/*' }).catch(() => []),
+  ]);
+  s.tabs = { lci: lci[0] || null, lm: lm[0] || null };
+  return s.tabs;
+}
+
+async function lcirExec(tabId, func, args) {
+  try {
+    const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args: [args], world: 'MAIN' });
+    return result?.result || { ok: false, error: 'The page did not return any data.' };
+  } catch (error) {
+    return { ok: false, error: /Cannot access|permission/i.test(error.message || '') ? 'Page access is needed. Click Allow page access above.' : (error.message || String(error)) };
+  }
+}
+
+async function lcirReloadAndWait(tabId, ready) {
+  await chrome.tabs.reload(tabId);
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (t?.status === 'complete') break;
+  }
+  for (let i = 0; i < 20; i++) { // give the app time to sign in again and make its first call
+    if (!ready || (await ready())) return;
+    await new Promise((r) => setTimeout(r, 750));
+  }
+}
+
+async function lcirReadLci(args) {
+  const s = lcirState();
+  if (!s.tabs.lci) await lcirFindTabs();
+  if (!s.tabs.lci) return { ok: false, error: 'Open Lifecycle Insights in a tab and sign in, then try again.' };
+  const first = await lcirExec(s.tabs.lci.id, LCIR().lciPageRead, args);
+  if (first.ok || !first.auth) return first;
+  await lcirReloadAndWait(s.tabs.lci.id);
+  return lcirExec(s.tabs.lci.id, LCIR().lciPageRead, args);
+}
+
+/** ScalePad CS: the API key in Settings when there is one, otherwise the signed-in lm.scalepad.com tab. */
+async function lcirReadSp(reqs) {
+  if (!reqs.length) return { ok: true, data: {}, errors: {} };
+  if (isConnected()) {
+    const res = await send({ type: 'LCIR_SP_READ', reqs });
+    return res.ok ? res.data : { ok: false, error: res.error };
+  }
+  const s = lcirState();
+  if (!s.tabs.lm) await lcirFindTabs();
+  if (!s.tabs.lm) return { ok: false, error: 'Open ScalePad CS (lm.scalepad.com) in a tab and sign in, or add an API key in Settings.' };
+  const first = await lcirExec(s.tabs.lm.id, LCIR().spPageRead, { reqs });
+  if (first.ok || !first.auth) return first;
+  const tabId = s.tabs.lm.id;
+  await lcirReloadAndWait(tabId, async () => {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', func: () => !!window.__spcsLmAuth }).catch(() => [null]);
+    return !!r?.result;
+  });
+  return lcirExec(tabId, LCIR().spPageRead, { reqs });
+}
+
+// ---------- setup ----------
+
+async function lcirLoadSetup() {
+  const s = lcirState();
+  s.loading = true;
+  s.error = null;
+  rerenderLcir();
+  await lcirFindTabs();
+  const [lci, sp] = await Promise.all([lcirReadLci({ mode: 'setup' }), lcirReadSp(LCIR().spAccountReqs())]);
+  s.loading = false;
+  if (!lci.ok) s.error = lci.error;
+  else if (!sp.ok) s.error = sp.error;
+  else {
+    s.setup = { ...lci, sp: { ...sp.data, errors: sp.errors } };
+    const known = new Set(lci.mappings.map((m) => String(m.lci_tenant_company_id)));
+    s.selected = new Set([...s.selected].filter((id) => known.has(id)));
+    if (!s.selected.size) s.selected = new Set(known);
+    await recordEvent('Loaded Lifecycle Insights clients', lci.mappings.length + ' mapped clients');
+  }
+  rerenderLcir();
+}
+
+async function lcirLoadSaved() {
+  const s = lcirState();
+  s.loadedSaved = true;
+  try {
+    const stored = (await chrome.storage.local.get(LCIR_STORE_KEY))[LCIR_STORE_KEY];
+    if (stored?.clients && !s.report) { s.report = stored; rerenderLcir(); }
+  } catch (_e) { /* nothing saved */ }
+}
+
+async function lcirSaveReport() {
+  try { await chrome.storage.local.set({ [LCIR_STORE_KEY]: lcirState().report }); } catch (_e) { /* too large to keep; it stays in memory */ }
+}
+
+// ---------- run ----------
+
+function lcirMappings() {
+  const s = lcirState();
+  const q = window.Propel.normName(s.search);
+  return (s.setup?.mappings || [])
+    .filter((m) => !q || window.Propel.normName(m.lci_display_name + ' ' + m.lm_display_name).includes(q))
+    .sort((a, b) => String(a.lci_display_name).localeCompare(String(b.lci_display_name)));
+}
+
+async function lcirStart() {
+  const s = lcirState();
+  const L = LCIR();
+  const types = L.TYPES.map((t) => t.id).filter((t) => s.types.has(t));
+  const items = s.setup.mappings.filter((m) => s.selected.has(String(m.lci_tenant_company_id)))
+    .sort((a, b) => String(a.lci_display_name).localeCompare(String(b.lci_display_name)));
+  if (!items.length || !types.length) return;
+  const ctx = L.buildContext(s.setup);
+  s.report = {
+    startedAt: new Date().toISOString(), finishedAt: null, tenantId: s.setup.tenantId, types,
+    reader: isConnected() ? 'api' : 'tab', history: s.setup.history, account: null, clients: [],
+  };
+  s.openClient = null;
+  s.run = { running: true, paused: false, stopped: false, done: 0, total: items.length, current: '' };
+  rerenderLcir();
+  await recordEvent('Started LCI comparison', items.length + ' clients');
+
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length && !s.run.stopped) {
+      while (s.run.paused && !s.run.stopped) await new Promise((r) => setTimeout(r, 400));
+      if (s.run.stopped) break;
+      const m = items[next++];
+      s.run.current = m.lci_display_name;
+      rerenderLcir();
+      s.report.clients.push(await lcirCompareOne(m, types, ctx));
+      s.run.done++;
+      rerenderLcir();
+    }
+  };
+  await Promise.all([worker(), worker()]); // two clients at a time keeps both apps comfortable
+  // Templates are account-wide; item counts come from the assessments seen above.
+  s.report.account = L.compareAccount({ lci: { assessmentTemplates: s.setup.assessmentTemplates, initiativeTemplates: s.setup.recTemplates }, sp: s.setup.sp }, ctx);
+  s.report.clients.sort((a, b) => String(a.lciName).localeCompare(String(b.lciName)));
+  s.report.finishedAt = new Date().toISOString();
+  s.report.partial = s.report.clients.length < items.length;
+  s.run.running = false;
+  await lcirSaveReport();
+  rerenderLcir();
+  showToast(s.report.partial ? 'Stopped. The report covers the ' + s.report.clients.length + ' clients compared so far.' : 'Comparison finished.');
+}
+
+async function lcirCompareOne(m, types, ctx) {
+  const L = LCIR();
+  const base = { lciId: String(m.lci_tenant_company_id), lciName: m.lci_display_name, spId: m.lm_client_id, spName: m.lm_display_name };
+  const [lci, sp] = await Promise.all([
+    lcirReadLci({ mode: 'client', companyId: m.lci_tenant_company_id, types }),
+    lcirReadSp(L.spClientReqs(m.lm_client_id, types)),
+  ]);
+  if (!lci.ok) return { ...base, error: 'Lifecycle Insights: ' + lci.error };
+  if (!sp.ok) return { ...base, error: 'ScalePad CS: ' + sp.error };
+  // Phase two: count notes on the ScalePad CS meetings that pair with an LCI review that has notes.
+  if (types.includes('meetings') && Array.isArray(sp.data.meetings)) {
+    const ids = L.meetingsNeedingNotes(lci.meetings, sp.data.meetings);
+    if (ids.length) {
+      const notes = await lcirReadSp(L.spNotesReqs(ids));
+      for (const meeting of sp.data.meetings) {
+        const list = notes.ok ? notes.data['notes:' + meeting.id] : undefined;
+        if (Array.isArray(list)) meeting.note_count = list.length;
+      }
+    }
+  }
+  return { ...base, types: L.compareClient(lci, sp, types, ctx) };
+}
+
+// ---------- summaries ----------
+
+function lcirTotals(report) {
+  const L = LCIR();
+  const byType = {};
+  const all = { matched: 0, differs: 0, missing: 0, extra: 0 };
+  for (const t of [...L.TYPES, ...L.ACCOUNT_TYPES]) byType[t.id] = { matched: 0, differs: 0, missing: 0, extra: 0, lci: 0, sp: 0, errors: 0 };
+  const add = (id, res) => {
+    const b = byType[id];
+    if (!b) return;
+    if (res.error) { b.errors++; return; }
+    for (const k of L.CLASSES) { b[k] += res.counts[k]; all[k] += res.counts[k]; }
+    b.lci += res.lciCount || 0;
+    b.sp += res.spCount || 0;
+  };
+  for (const c of report.clients || []) for (const [id, res] of Object.entries(c.types || {})) add(id, res);
+  for (const [id, res] of Object.entries(report.account || {})) add(id, res);
+  return { byType, all };
+}
+
+function lcirClientCounts(c) {
+  const t = { matched: 0, differs: 0, missing: 0, extra: 0, errors: c.error ? 1 : 0 };
+  for (const res of Object.values(c.types || {})) {
+    if (res.error) { t.errors++; continue; }
+    for (const k of LCIR().CLASSES) t[k] += res.counts[k];
+  }
+  return t;
+}
+
+function lcirHistoryChip(typeDef) {
+  const by = LCIR().historyByType(lcirState().report?.history || lcirState().setup?.history);
+  const runs = (typeDef.history || []).map((k) => by[k]).filter(Boolean);
+  if (!runs.length) return h('span', { class: 'chip chip-neutral', text: 'Not run in LCI' });
+  const latest = runs.map((r) => r.latest).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  const st = String(latest.status || '').toLowerCase();
+  const cls = st === 'completed' ? 'chip-success' : st === 'failed' ? 'chip-danger' : 'chip-info';
+  const counts = runs.reduce((t, r) => { for (const [k, v] of Object.entries(r.counts)) t[k] = (t[k] || 0) + v; return t; }, {});
+  const tip = Object.entries(counts).map(([k, v]) => v + ' ' + k).join(', ');
+  return h('span', { class: 'chip ' + cls, title: 'LCI migration runs: ' + tip, text: (latest.status || 'unknown') + ' ' + String(latest.created_at || '').slice(0, 10) });
+}
+
+// ---------- render ----------
+
+function renderLciReport(source) {
+  const s = lcirState();
+  if (!s.loadedSaved) queueMicrotask(lcirLoadSaved);
+  if (!s.tabs.lci && !s.tabs.lm && !s._probed) { s._probed = true; queueMicrotask(async () => { await lcirFindTabs(); rerenderLcir(); }); }
+  const granted = !!state.access[source.id];
+  const body = [];
+
+  body.push(h('div', { class: 'callout callout-info', style: 'margin:0 0 12px' }, icon('eye'),
+    h('div', {}, h('strong', { text: 'Report only. ' }), 'Nothing is written to Lifecycle Insights or ScalePad CS. Migrating what’s missing comes in a later version.')));
+
+  // Connect
+  const spLine = isConnected()
+    ? lcirStatusLine(true, 'ScalePad CS', 'Read with your API key from Settings.')
+    : lcirStatusLine(!!s.tabs.lm, 'ScalePad CS', s.tabs.lm ? 'Read through your signed-in lm.scalepad.com tab.' : 'Open lm.scalepad.com and sign in, or add an API key in Settings.',
+      s.tabs.lm ? null : h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => lcirOpen('https://lm.scalepad.com/clients') }, icon('external'), 'Open'));
+  body.push(h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Connect' }),
+    !granted ? h('div', { style: 'margin-bottom:10px' },
+      h('p', { class: 'muted', text: 'Chrome will ask before the utility can read app.lifecycleinsights.io and lm.scalepad.com.' }),
+      h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => requestAccess(source) }, icon('lock'), 'Allow Page Access')) : '',
+    lcirStatusLine(!!s.tabs.lci, 'Lifecycle Insights', s.tabs.lci ? 'Signed-in tab found.' : 'Open Lifecycle Insights and sign in.',
+      s.tabs.lci ? null : h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => lcirOpen(source.startUrl) }, icon('external'), 'Open')),
+    spLine,
+    h('div', { class: 'picker-actions', style: 'margin-top:10px' },
+      h('button', { class: 'btn ' + (s.setup ? 'btn-secondary' : 'btn-primary') + ' btn-sm', type: 'button', disabled: !granted || s.loading || s.run?.running, onclick: lcirLoadSetup },
+        icon('refresh'), s.loading ? 'Loading…' : s.setup ? 'Reload clients' : 'Load clients'),
+      h('button', { class: 'link-btn', type: 'button', onclick: async () => { await lcirFindTabs(); rerenderLcir(); } }, 'Check tabs again')),
+    s.error ? h('div', { class: 'callout callout-warn', style: 'margin-top:10px' }, icon('alert'), h('div', { text: s.error })) : ''));
+
+  // A finished report leads; the setup below it folds away so the results aren't pushed off screen.
+  if (s.run?.running) body.push(renderLcirProgress());
+  if (s.report && s.openClient) body.push(renderLcirClient());
+  else {
+    if (s.report) body.push(renderLcirReportBody());
+    if (s.setup) {
+      const setup = [renderLcirHistory(), renderLcirPicker()];
+      if (s.report && !s.run?.running) {
+        const fold = h('details', { class: 'lcir-fold' },
+          h('summary', {}, h('strong', { text: 'Run another comparison' }), h('small', { text: s.selected.size + ' of ' + s.setup.mappings.length + ' clients selected · LCI migration runs' })),
+          ...setup);
+        fold.open = !!s.foldOpen;
+        fold.addEventListener('toggle', () => { s.foldOpen = fold.open; });
+        body.push(fold);
+      } else body.push(...setup);
+    }
+  }
+
+  mountLcirBar();
+  $('sourceDetail').replaceChildren(...detailHeader(source), ...body);
+}
+
+function lcirStatusLine(ok, title, text, action) {
+  return h('div', { class: 'lcir-status' },
+    h('span', { class: 'lcir-dot' + (ok ? ' is-ok' : '') }, icon(ok ? 'check' : 'dot')),
+    h('span', { class: 'lcir-status-text' }, h('strong', { text: title }), h('small', { text })),
+    action || '');
+}
+
+async function lcirOpen(url) {
+  await chrome.tabs.create({ url, active: true });
+  setTimeout(async () => { await lcirFindTabs(); rerenderLcir(); }, 1500);
+}
+
+function renderLcirHistory() {
+  const s = lcirState();
+  const L = LCIR();
+  const by = L.historyByType(s.setup.history);
+  const rows = [...L.TYPES, ...L.ACCOUNT_TYPES].map((t) => h('div', { class: 'lcir-hrow' },
+    h('span', { text: t.lci }),
+    lcirHistoryChip(t)));
+  const total = s.setup.history.length;
+  return h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'LCI’s own migration runs' }),
+    h('p', { class: 'muted small', text: total ? total + ' run' + (total === 1 ? '' : 's') + ' of “Migrate Data to Lifecycle Manager”. Latest run per data type; hover for every run.' : 'Lifecycle Insights has no migration runs on record.' }),
+    h('div', { class: 'lcir-history' }, ...rows),
+    Object.keys(by).some((k) => ![...L.TYPES, ...L.ACCOUNT_TYPES].some((t) => t.history.includes(k)))
+      ? h('p', { class: 'muted small', text: 'Other runs: ' + Object.keys(by).filter((k) => ![...L.TYPES, ...L.ACCOUNT_TYPES].some((t) => t.history.includes(k))).join(', ') }) : '');
+}
+
+function renderLcirPicker() {
+  const s = lcirState();
+  const L = LCIR();
+  const list = lcirMappings();
+  const running = !!s.run?.running;
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Filter clients…', 'aria-label': 'Filter Lifecycle Insights clients', value: s.search });
+  search.addEventListener('input', () => {
+    s.search = search.value;
+    rerenderLcir();
+    const a = document.querySelector('.lcir-search input');
+    if (a) { a.focus(); a.setSelectionRange(a.value.length, a.value.length); }
+  });
+  const shownIds = list.map((m) => String(m.lci_tenant_company_id));
+  const allShownOn = shownIds.length && shownIds.every((id) => s.selected.has(id));
+  const typeChip = (t) => {
+    const on = s.types.has(t.id);
+    return h('button', { class: 'chip-toggle' + (on ? ' is-on' : ''), type: 'button', 'aria-pressed': String(on), disabled: running,
+      onclick: () => { on ? s.types.delete(t.id) : s.types.add(t.id); rerenderLcir(); } }, on ? icon('check') : '', t.lci);
+  };
+  return h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Clients to compare' }),
+    h('p', { class: 'muted small', text: s.setup.mappings.length + ' clients are linked in LCI’s migration mapping. Each is compared with the ScalePad CS client it’s linked to.' }),
+    h('div', { class: 'lcir-types' }, ...L.TYPES.map(typeChip)),
+    h('p', { class: 'muted small', text: 'Recommendation and assessment templates are compared once for the whole account.' }),
+    h('div', { class: 'lcir-search client-search' }, search),
+    h('div', { class: 'review-toolbar', style: 'margin-top:0' },
+      h('span', { class: 'muted small', text: s.selected.size + ' of ' + s.setup.mappings.length + ' selected' + (s.search ? ' · ' + list.length + ' shown' : '') }),
+      h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
+        for (const id of shownIds) allShownOn ? s.selected.delete(id) : s.selected.add(id);
+        rerenderLcir();
+      } }, allShownOn ? (s.search ? 'Clear shown' : 'Clear all') : (s.search ? 'Select shown' : 'Select all'))),
+    h('div', { class: 'lcir-clients' }, ...list.map((m) => {
+      const id = String(m.lci_tenant_company_id);
+      const box = h('input', { type: 'checkbox', 'aria-label': 'Compare ' + m.lci_display_name, disabled: running });
+      box.checked = s.selected.has(id);
+      box.addEventListener('change', () => { box.checked ? s.selected.add(id) : s.selected.delete(id); rerenderLcir(); });
+      const renamed = window.Propel.normName(m.lci_display_name) !== window.Propel.normName(m.lm_display_name);
+      return h('label', { class: 'lcir-client' }, box,
+        h('span', {}, h('strong', { text: m.lci_display_name }), renamed ? h('small', { text: '→ ' + m.lm_display_name }) : ''));
+    })));
+}
+
+function renderLcirProgress() {
+  const r = lcirState().run;
+  const pct = r.total ? Math.round((r.done / r.total) * 100) : 0;
+  return h('section', { class: 'run-panel' },
+    h('div', { class: 'review-toolbar', style: 'margin-top:0' }, h('h2', { text: r.paused ? 'Paused' : 'Comparing…' }), h('span', { class: 'muted small', text: r.done + ' of ' + r.total + ' clients' })),
+    h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, h('span', { style: 'width:' + pct + '%' })),
+    h('p', { class: 'muted small', 'aria-live': 'polite', text: r.paused ? 'Paused after the clients being read now.' : r.current ? 'Reading ' + r.current + '…' : '' }));
+}
+
+function mountLcirBar() {
+  const s = lcirState();
+  if (!s.setup && !s.run?.running) { clearActionBar(); return; }
+  const r = s.run;
+  if (r?.running) {
+    mountActionBar(h('div', { class: 'action-bar' },
+      h('span', { class: 'count' }, h('strong', { text: r.done + '/' + r.total }), ' compared'),
+      h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => { r.paused = !r.paused; rerenderLcir(); } }, r.paused ? 'Resume' : 'Pause'),
+      h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => { r.stopped = true; r.paused = false; rerenderLcir(); } }, 'Stop')));
+    return;
+  }
+  const n = s.selected.size;
+  mountActionBar(h('div', { class: 'action-bar' },
+    h('span', { class: 'count' }, h('strong', { text: String(n) }), ' selected'),
+    h('button', { class: 'btn btn-primary', type: 'button', disabled: !n || !s.types.size, onclick: lcirStart }, 'Compare ' + n + ' client' + (n === 1 ? '' : 's'))));
+}
+
+function lcirCountChips(c) {
+  return [
+    c.missing ? h('span', { class: 'chip chip-danger', text: c.missing + ' missing' }) : '',
+    c.differs ? h('span', { class: 'chip chip-warn', text: c.differs + ' differ' }) : '',
+    c.extra ? h('span', { class: 'chip chip-neutral', text: c.extra + ' only in CS' }) : '',
+    c.errors ? h('span', { class: 'chip chip-danger', text: c.errors + ' error' + (c.errors === 1 ? '' : 's') }) : '',
+    !c.missing && !c.differs && !c.errors ? h('span', { class: 'chip chip-success', text: c.matched + ' matched' }) : '',
+  ];
+}
+
+function renderLcirReportBody() {
+  const s = lcirState();
+  const L = LCIR();
+  const rep = s.report;
+  const { byType, all } = lcirTotals(rep);
+  const typeRow = (t) => {
+    const b = byType[t.id];
+    const ran = (rep.types || []).includes(t.id) || L.ACCOUNT_TYPES.includes(t);
+    return h('tr', {},
+      h('th', { scope: 'row' }, h('span', { text: t.lci }), h('small', { text: '→ ' + t.sp })),
+      ...(ran ? [b.lci, b.matched, b.differs, b.missing, b.extra].map((v, i) => h('td', { class: i === 3 && v ? 'is-bad' : i === 2 && v ? 'is-warn' : '', text: String(v) })) : [h('td', { colspan: '5', class: 'muted', text: 'Not compared' })]),
+      h('td', {}, lcirHistoryChip(t), b.errors ? h('span', { class: 'chip chip-danger', text: b.errors + ' error' + (b.errors === 1 ? '' : 's') }) : ''));
+  };
+  const clients = rep.clients || [];
+  const attention = clients.filter((c) => { const k = lcirClientCounts(c); return k.missing || k.differs || k.errors; });
+  const shown = s.view === 'attention' ? attention : clients;
+
+  return h('div', { class: 'lcir-report' },
+    h('div', { class: 'review-toolbar', style: 'margin:14px 0 8px' },
+      h('h2', { text: rep.partial ? 'Report (stopped early)' : 'Report' }),
+      h('span', { class: 'muted small', text: clients.length + ' client' + (clients.length === 1 ? '' : 's') + ' · ' + formatWhen(rep.finishedAt || rep.startedAt) })),
+    h('div', { class: 'stat-row lcir-stats' },
+      h('div', { class: 'stat' }, h('strong', { text: String(all.matched) }), h('small', { text: 'matched' })),
+      h('div', { class: 'stat' }, h('strong', { text: String(all.differs) }), h('small', { text: 'matched, differs' })),
+      h('div', { class: 'stat is-bad' }, h('strong', { text: String(all.missing) }), h('small', { text: 'missing in CS' })),
+      h('div', { class: 'stat' }, h('strong', { text: String(all.extra) }), h('small', { text: 'only in CS' }))),
+    h('section', { class: 'card lcir-table-card' },
+      h('table', { class: 'lcir-table' },
+        h('thead', {}, h('tr', {}, ...['Data type', 'LCI', 'Match', 'Differs', 'Missing', 'Only CS', 'LCI run'].map((x) => h('th', { scope: 'col', text: x })))),
+        h('tbody', {}, ...L.TYPES.map(typeRow), h('tr', { class: 'lcir-sep' }, h('td', { colspan: '7', text: 'Account-wide' })), ...L.ACCOUNT_TYPES.map(typeRow)))),
+    h('div', { class: 'picker-actions', style: 'margin:0 0 12px' },
+      h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: lcirExportCsv }, icon('copy'), 'Export CSV'),
+      h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: lcirPrint }, icon('book'), 'Printable summary'),
+      h('button', { class: 'link-btn', type: 'button', onclick: () => { s.openClient = '__account'; rerenderLcir(); } }, 'Templates')),
+    h('div', { class: 'seg', role: 'tablist' },
+      ...[['attention', 'Needs attention · ' + attention.length], ['all', 'All clients · ' + clients.length]].map(([id, label]) => h('button', {
+        class: 'seg-btn' + (s.view === id ? ' is-active' : ''), type: 'button', role: 'tab', 'aria-selected': String(s.view === id),
+        onclick: () => { s.view = id; rerenderLcir(); } }, label))),
+    shown.length ? h('div', { class: 'client-list', style: 'margin-top:10px' }, ...shown.map((c) => h('button', {
+      class: 'review-item lcir-row', type: 'button', onclick: () => { s.openClient = c.lciId; $('main').scrollTop = 0; rerenderLcir(); },
+    },
+    h('span', { class: 'review-main' }, h('strong', { text: c.lciName }), c.error ? h('small', { text: c.error }) : (window.Propel.normName(c.lciName) !== window.Propel.normName(c.spName) ? h('small', { text: '→ ' + c.spName }) : '')),
+    h('span', { class: 'lcir-chips' }, ...lcirCountChips(lcirClientCounts(c))))))
+      : h('p', { class: 'empty', text: s.view === 'attention' ? 'Nothing needs attention.' : 'No clients compared yet.' }));
+}
+
+function renderLcirClient() {
+  const s = lcirState();
+  const L = LCIR();
+  const isAccount = s.openClient === '__account';
+  const c = isAccount ? { lciName: 'Account-wide templates', spName: '', types: s.report.account || {} } : s.report.clients.find((x) => x.lciId === s.openClient);
+  const back = h('button', { class: 'link-btn', type: 'button', onclick: () => { s.openClient = null; rerenderLcir(); } }, '← All clients');
+  if (!c) { s.openClient = null; return h('div', {}, back); }
+  const defs = isAccount ? L.ACCOUNT_TYPES : L.TYPES.filter((t) => c.types?.[t.id]);
+  return h('div', { class: 'lcir-client-detail' },
+    back,
+    h('h2', { class: 'card-title', style: 'margin:10px 0 2px', text: c.lciName }),
+    c.spName ? h('p', { class: 'muted small', text: 'ScalePad CS: ' + c.spName }) : '',
+    c.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: c.error })) : '',
+    ...defs.map((t) => lcirTypeSection(t, c.types[t.id])));
+}
+
+function lcirTypeSection(t, res) {
+  const L = LCIR();
+  if (!res) return '';
+  const counts = res.counts || L.countRows([]);
+  const open = res.error || counts.missing || counts.differs;
+  const det = h('details', { class: 'lcir-type' + (res.error ? ' has-error' : '') },
+    h('summary', {},
+      h('span', { class: 'lcir-type-name' }, h('strong', { text: t.lci }), h('small', { text: '→ ' + t.sp + ' · LCI ' + (res.lciCount ?? 0) + ' / CS ' + (res.spCount ?? 0) })),
+      h('span', { class: 'lcir-chips' }, ...lcirCountChips({ ...counts, errors: res.error ? 1 : 0 }), lcirHistoryChip(t))),
+    res.error ? h('div', { class: 'callout callout-warn', style: 'margin:8px 0 0' }, icon('alert'), h('div', { text: res.error })) : '',
+    res.rows?.length ? h('ul', { class: 'lcir-records' }, ...res.rows.map(lcirRecord)) : (!res.error ? h('p', { class: 'muted small', text: 'No records on either side.' }) : ''));
+  if (open) det.open = true;
+  return det;
+}
+
+const LCIR_CLASS_CHIP = { matched: 'chip-success', differs: 'chip-warn', missing: 'chip-danger', extra: 'chip-neutral' };
+function lcirRecord(r) {
+  const L = LCIR();
+  return h('li', { class: 'lcir-rec is-' + r.cls },
+    h('div', { class: 'lcir-rec-head' },
+      h('span', { class: 'chip ' + LCIR_CLASS_CHIP[r.cls], text: L.CLASS_LABELS[r.cls] }),
+      h('strong', { text: r.title || r.spTitle })),
+    r.title && r.spTitle && window.Propel.normName(r.title) !== window.Propel.normName(r.spTitle) ? h('small', { class: 'muted', text: 'In ScalePad CS: ' + r.spTitle }) : '',
+    r.note ? h('small', { class: 'muted', text: r.note }) : '',
+    r.diffs?.length ? h('table', { class: 'lcir-diff' },
+      h('thead', {}, h('tr', {}, h('th', { text: 'Field' }), h('th', { text: 'LCI' }), h('th', { text: 'ScalePad CS' }))),
+      h('tbody', {}, ...r.diffs.map((d) => h('tr', {},
+        h('th', { scope: 'row' }, d.field, d.note ? h('small', { text: d.note }) : ''),
+        h('td', { text: d.lci }), h('td', { text: d.sp }))))) : '');
+}
+
+// ---------- export ----------
+
+function lcirExportCsv() {
+  const csv = LCIR().toCsv(lcirState().report);
+  const a = h('a', { href: URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })), download: 'lci-vs-scalepad-cs-' + new Date().toISOString().slice(0, 10) + '.csv' });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function lcirEsc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+}
+
+function lcirSummaryHtml() {
+  const L = LCIR();
+  const rep = lcirState().report;
+  const { byType, all } = lcirTotals(rep);
+  const by = L.historyByType(rep.history);
+  const runOf = (t) => {
+    const latest = (t.history || []).map((k) => by[k]?.latest).filter(Boolean).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+    return latest ? lcirEsc(latest.status + ' ' + String(latest.created_at || '').slice(0, 10)) : 'not run';
+  };
+  const typeRows = [...L.TYPES, ...L.ACCOUNT_TYPES].map((t) => {
+    const b = byType[t.id];
+    return '<tr><th>' + lcirEsc(t.lci) + ' → ' + lcirEsc(t.sp) + '</th><td>' + b.lci + '</td><td>' + b.matched + '</td><td>' + b.differs + '</td><td class="bad">' + b.missing + '</td><td>' + b.extra + '</td><td>' + runOf(t) + '</td></tr>';
+  }).join('');
+  const clientRows = (rep.clients || []).map((c) => {
+    const k = lcirClientCounts(c);
+    const typeCells = L.TYPES.map((t) => {
+      const r = c.types?.[t.id];
+      if (!r) return '<td>–</td>';
+      if (r.error) return '<td class="bad">error</td>';
+      return '<td' + (r.counts.missing ? ' class="bad"' : '') + '>' + (r.counts.matched + r.counts.differs) + '/' + r.lciCount + (r.counts.missing ? ' (' + r.counts.missing + ' missing)' : '') + '</td>';
+    }).join('');
+    return '<tr><th>' + lcirEsc(c.lciName) + (c.error ? '<br><small>' + lcirEsc(c.error) + '</small>' : '') + '</th>' + typeCells + '<td>' + k.differs + '</td></tr>';
+  }).join('');
+  return '<!doctype html><html><head><meta charset="utf-8"><title>Lifecycle Insights → ScalePad CS comparison</title><style>'
+    + 'body{font:12px/1.45 Inter,Segoe UI,Arial,sans-serif;color:#1d2129;margin:24px}h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:22px 0 6px}'
+    + 'p{margin:0 0 6px;color:#555}table{border-collapse:collapse;width:100%}th,td{border:1px solid #d9dce1;padding:4px 6px;text-align:left;vertical-align:top}'
+    + 'thead th{background:#f3f4f6}.bad{color:#b42318;font-weight:600}.stats span{display:inline-block;margin-right:18px}.stats b{font-size:16px;display:block}small{color:#777}'
+    + '@media print{body{margin:0}}</style></head><body>'
+    + '<h1>Lifecycle Insights → ScalePad CS comparison</h1>'
+    + '<p>LCI tenant ' + lcirEsc(rep.tenantId) + ' · ' + (rep.clients || []).length + ' clients · ' + lcirEsc(new Date(rep.finishedAt || rep.startedAt).toLocaleString()) + (rep.partial ? ' · stopped early' : '') + '. Read-only report; nothing was changed.</p>'
+    + '<p class="stats"><span><b>' + all.matched + '</b>matched</span><span><b>' + all.differs + '</b>matched with differences</span><span class="bad"><b>' + all.missing + '</b>missing in ScalePad CS</span><span><b>' + all.extra + '</b>only in ScalePad CS</span></p>'
+    + '<h2>By data type</h2><table><thead><tr><th>Data type</th><th>In LCI</th><th>Matched</th><th>Differs</th><th>Missing</th><th>Only in CS</th><th>LCI migration run</th></tr></thead><tbody>' + typeRows + '</tbody></table>'
+    + '<h2>By client</h2><p>Each cell: LCI records found in ScalePad CS / LCI records.</p><table><thead><tr><th>Client</th>' + L.TYPES.map((t) => '<th>' + lcirEsc(t.lci) + '</th>').join('') + '<th>Records that differ</th></tr></thead><tbody>' + clientRows + '</tbody></table>'
+    + '</body></html>';
+}
+
+function lcirPrint() {
+  const html = lcirSummaryHtml();
+  const w = window.open('', '_blank');
+  if (!w) {
+    const a = h('a', { href: URL.createObjectURL(new Blob([html], { type: 'text/html' })), download: 'lci-vs-scalepad-cs-summary.html' });
+    document.body.appendChild(a); a.click(); a.remove();
+    return;
+  }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+  setTimeout(() => { try { w.focus(); w.print(); } catch (_e) { /* the summary stays open to print by hand */ } }, 300);
+}

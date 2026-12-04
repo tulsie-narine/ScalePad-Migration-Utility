@@ -27,6 +27,7 @@
   - [Propel Your MSP](#propel-your-msp)
   - [MyITProcess](#myitprocess)
   - [Strategy Overview](#strategy-overview)
+  - [Lifecycle Insights comparison report](#lifecycle-insights-comparison-report)
   - [Vanta → ControlMap](#vanta--controlmap)
   - [Drata → ControlMap](#drata--controlmap)
   - [Coming soon: vCIO Toolbox and ConnectWise CPQ](#coming-soon)
@@ -47,6 +48,7 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **Propel Your MSP** | ScalePad CS | Questionnaires, project templates, audits, roadmaps | ✅ Available |
 | **MyITProcess** | ScalePad CS | Review templates, Alignment reviews, Strategy recommendations | ✅ Available |
 | **Strategy Overview** | ScalePad CS | Strategy templates, report assessments, IT Plan, Initiatives | ✅ Available |
+| **Lifecycle Insights** | ScalePad CS | Comparison report: what LCI's own migration brought across, per client (read-only; gap migration later) | 🧪 In progress |
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
 | **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
 | **Vanta** | ControlMap | Controls, evidence and files, policies, risks, vendors | 🧪 In progress |
@@ -225,6 +227,28 @@ Engineer and vCIO comments are kept as internal notes. A recommendation's budget
 | Question / Hidden | Left unanswered |
 
 IT Plan items are scheduled from their dates, budget month, or Year › Quarter position. Placeholder years like "202X" stay unscheduled. Initiatives-module items get a budget but no schedule. Every initiative is owned by whoever prepared the latest report. Every report comes across as a completed assessment, so **Active only** and **Include incomplete** have no effect here.
+
+### Lifecycle Insights comparison report
+
+Lifecycle Insights (LCI) has its own **Migrate Data to Lifecycle Manager** tool. This report checks, client by client, what it actually brought across. It is **read-only**: nothing is created, changed or deleted in either app. Migrating what's missing comes in a later version.
+
+1. Sign in to Lifecycle Insights at `app.lifecycleinsights.io`. For ScalePad CS, either add an API key in **Settings**, or open `lm.scalepad.com` and sign in (reload that tab once if it was open before this version was installed). Keep the tabs open.
+2. Click **Lifecycle Insights** and **Allow Page Access**.
+3. Click **Load clients**. The panel reads LCI's own client mapping (LCI company → ScalePad CS client), LCI's migration run history, and both accounts' templates.
+4. Pick clients (all mapped clients are picked) and data types, then **Compare**. Two clients are read at a time; **Pause**, **Resume** and **Stop** are in the bar at the bottom.
+5. Read the report: totals, a table by data type with LCI's own migration result next to each, and **Needs attention** (clients with missing records, differences or errors). Open a client for record-by-record detail. **Export CSV** gives one row per record and per differing field; **Printable summary** opens a one-page report to print or save as PDF.
+
+| LCI | ScalePad CS | Paired by | Compared |
+| --- | --- | --- | --- |
+| Business reviews | Meetings | Date, then type | Date, type, status, attendee count, client contact, notes |
+| Recommendations | Initiatives | Name, then quarter | Name, quarter, priority, status, one-time, labor, materials and monthly recurring cost |
+| Contracts | Agreements | Vendor or description, then end date | Name, cost, billing cycle, end date, auto-renew |
+| Asset types | Hardware types (the client's effective settings) | Name | Default life, replacement cost |
+| Assessment events | Assessments | Template and date | Template, date, score, items answered, item count |
+| Recommendation templates | Initiative templates | Name (account-wide) | One-time cost |
+| Assessment templates | Assessment templates | Name (account-wide) | Item count |
+
+Each record is **Matched**, **Matched with differences** (fields and both values listed), **Missing in ScalePad CS**, or **Only in ScalePad CS**. Names ignore capitals, punctuation and the "Migrated from LCI" suffix LCI adds. Only in ScalePad CS is normal for records from elsewhere, such as PSA-synced agreements and built-in hardware types. Scores are calculated differently in the two apps, so compare items answered first. The last report is kept in this browser.
 
 ### Vanta → ControlMap
 
@@ -432,7 +456,7 @@ Every item is also collected in the **Migration issues** centre (the clipboard i
 
 - **Your source-app password is never seen or stored.** The utility works inside your own signed-in browser tab, and the session stays in that page.
 - **The ScalePad API key** is stored only in this browser profile and is sent only to `api.scalepad.com`.
-- **Source apps are read-only.** Nothing in Propel, MyITProcess or Strategy Overview is changed.
+- **Source apps are read-only.** Nothing in Propel, MyITProcess, Strategy Overview or Lifecycle Insights is changed. The Lifecycle Insights report only reads ScalePad CS too; without an API key it reads through your signed-in `lm.scalepad.com` tab, borrowing that page's session in page memory only.
 - **Site access is opt-in.** Chrome asks before the utility can read each site, and you can remove access any time in `chrome://extensions`.
 
 ---
@@ -465,6 +489,9 @@ extension/
     ├── myitp.js                MyITProcess adapter
     ├── so.js                   Strategy Overview adapter
     ├── so-auth-hook.js         Strategy Overview session hook (page world)
+    ├── lci.js                  Lifecycle Insights and ScalePad CS page readers, comparison engine, CSV
+    ├── lci-report.js           Lifecycle Insights comparison report (panel UI)
+    ├── lm-auth-hook.js         ScalePad CS web app session hook (page world)
     ├── background.js           ScalePad API calls, migration writes, ledgers, utilities
     └── sidepanel-context.js    Active-page context capture
 docs/images/                    Screenshots used in this README
@@ -480,4 +507,6 @@ node --check extension/src/sidepanel.js
 node --check extension/src/propel.js
 node --check extension/src/myitp.js
 node --check extension/src/so.js
+node --check extension/src/lci.js
+node --check extension/src/lci-report.js
 ```

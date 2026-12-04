@@ -1,4 +1,4 @@
-importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js');
+importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js', 'lci.js');
 
 const API_BASE = 'https://api.scalepad.com';
 const LMX_REQUEST_TIMEOUT_MS = 30000;
@@ -2229,6 +2229,40 @@ async function importBackup({ file, applySettings = false }) {
 
 // ---------- message router ----------
 
+// ---------- Lifecycle Insights comparison report: ScalePad CS reads with an API key ----------
+// Same requests the lm.scalepad.com tab reader makes (see lci.js), through the public API. GET only.
+
+async function lcirSpRead(reqs = []) {
+  const out = { ok: true, data: {}, errors: {} };
+  await Promise.all(reqs.map(async (req) => {
+    if (!/^\/(cs|app)\//.test(req.path || '')) { out.errors[req.key] = 'Not a ScalePad CS read path.'; return; }
+    try {
+      if (!req.paged) { out.data[req.key] = await lmxFetch(req.path); return; }
+      const rows = [];
+      let cursor = null;
+      for (let page = 0; page < 200; page++) {
+        const sep = req.path.includes('?') ? '&' : '?';
+        const res = await lmxFetch(req.path + sep + 'page_size=100' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+        rows.push(...(res?.data || []));
+        cursor = res?.next_cursor;
+        if (!cursor) break;
+      }
+      out.data[req.key] = rows;
+    } catch (error) {
+      out.errors[req.key] = error.message || String(error);
+    }
+  }));
+  for (const v of Object.values(out.data)) {
+    for (const r of Array.isArray(v) ? v : v?.data || []) {
+      if (r && typeof r === 'object') {
+        if (r.agenda_json !== undefined) r.agenda_json = r.agenda_json ? String(r.agenda_json).length : 0;
+        delete r.executive_summary_json; delete r.business_value_json;
+      }
+    }
+  }
+  return out;
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     try {
@@ -2372,6 +2406,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await addTemplateResponse(message.payload) });
         case 'PREFLIGHT_CLIENT':
           return sendResponse({ ok: true, data: await preflightClient(message.payload) });
+        case 'LCIR_SP_READ':
+          return sendResponse({ ok: true, data: await lcirSpRead(message.reqs) });
         case 'EXPORT_BACKUP':
           return sendResponse({ ok: true, data: await exportBackup() });
         case 'IMPORT_BACKUP':
