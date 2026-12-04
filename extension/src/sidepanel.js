@@ -2294,7 +2294,13 @@ function renderCleanupSelect() {
       }))),
     h('div', { class: 'review-toolbar' },
       h('h2', { text: 'Clients' }),
-      h('span', { class: 'muted small', text: c.selected.size + ' selected of ' + c.clients.length })),
+      h('span', { class: 'muted small', text: c.selected.size + ' selected of ' + c.clients.length }),
+      // Applies to every client the search matches (all of them with no search), not just the rows on screen.
+      rows.length ? (() => {
+        const allOn = rows.every((x) => c.selected.has(x.id));
+        return h('button', { class: 'link-btn', type: 'button', onclick: () => { for (const x of rows) allOn ? c.selected.delete(x.id) : c.selected.add(x.id); rerenderCleanup(); } },
+          allOn ? (q ? 'Clear matching' : 'Clear all') : (q ? 'Select all ' + rows.length + ' matching' : 'Select all ' + rows.length));
+      })() : ''),
     h('div', { class: 'cleanup-search client-search' }, search),
     h('div', { class: 'client-list' }, ...rows.slice(0, c.limit).map((client) => {
       const box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + client.name });
