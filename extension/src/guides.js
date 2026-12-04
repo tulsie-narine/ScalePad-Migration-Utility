@@ -227,6 +227,19 @@ const GUIDES = {
     mapping: { title: 'Grade mapping', rows: [['Healthy', 'Satisfactory'], ['Warning', 'Needs attention'], ['Danger', 'At risk'], ['Not Applicable', 'Not applicable'], ['In Progress', 'Satisfactory when green, otherwise Needs attention'], ['Question / Hidden', 'Left unanswered']] },
   },
 
+  'lci-migrate': {
+    title: 'Migrate Lifecycle Insights clients into ScalePad CS',
+    where: 'In Lifecycle Insights, Settings and this panel',
+    minutes: 15,
+    steps: [
+      { t: 'Add the API key', body: 'In Settings, add the API key of the ScalePad CS account to migrate into (a sandbox for testing), and choose a default assigned user. That user evaluates migrated assessments and owns migrated initiatives and meetings.' },
+      { t: 'Open Lifecycle Insights', body: 'Sign in to app.lifecycleinsights.io in this browser and keep the tab open while the migration runs.' },
+      { t: 'Switch to Migrate and load clients', body: 'On this screen choose Migrate, then Load clients. Each Lifecycle Insights client is matched to a ScalePad CS client with the same name; change the pick where needed.' },
+      { t: 'Pick data and clients', body: 'Choose what to copy: recommendations, business reviews with notes, contracts, asset type lifecycle, assessments (their templates are created as needed) and Report Builder reports. Report Builder reports are rebuilt as deliverables from templates whose name contains the text you give (Lackovic by default).' },
+      { t: 'Migrate and check the results', body: 'Click Migrate. Each client shows what was created, what was already there, and notes on anything left out. Re-running skips what was migrated before.' },
+      { t: 'Starting over on a client', body: 'After deleting a client’s records in ScalePad CS (Client Clean Up), click Forget migrated records for that client so the next run creates everything again.' },
+    ],
+  },
   'lci-start': {
     title: 'Compare Lifecycle Insights with ScalePad CS',
     where: 'In Lifecycle Insights, ScalePad CS and this panel',
@@ -448,7 +461,7 @@ const GUIDE_TOPICS = {
   propel: { title: 'Propel Your MSP', groups: [['Steps', ['propel-start']], ['Reference', ['migration-how']]] },
   myitprocess: { title: 'MyITProcess', groups: [['Steps', ['mitp-start']], ['Reference', ['migration-how']]] },
   strategyoverview: { title: 'Strategy Overview', groups: [['Steps', ['so-start']], ['Reference', ['migration-how']]] },
-  lifecycleinsights: { title: 'Lifecycle Insights', groups: [['Steps', ['lci-start']]] },
+  lifecycleinsights: { title: 'Lifecycle Insights', groups: [['Steps', ['lci-start', 'lci-migrate']]] },
   vanta: { title: 'Vanta → ControlMap', groups: [['Connect', ['vanta-connect']], ['Reference', ['vanta-what']]] },
   drata: { title: 'Drata → ControlMap', groups: [['Connect', ['drata-connect']], ['Reference', ['drata-what']]] },
   'tenant-migration': { title: 'ScalePad CS tenant migration', groups: [['Steps', ['tenant-start']], ['Reference', ['backup']]] },

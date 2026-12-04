@@ -45,10 +45,10 @@ window.MIGRATION_SOURCES = [
   {
     id: 'lifecycleinsights',
     name: 'Lifecycle Insights',
-    tagline: 'Compare what LCI migrated into ScalePad CS',
-    description: 'A read-only report, per client, of what exists in Lifecycle Insights and whether it reached ScalePad CS: business reviews, recommendations, contracts, asset types, assessments and templates.',
+    tagline: 'Compare with, and migrate into, ScalePad CS',
+    description: 'A read-only report, per client, of what exists in Lifecycle Insights and whether it reached ScalePad CS, and a migration that creates it there: business reviews with notes, recommendations, contracts, asset type lifecycle, assessments with their templates, and Report Builder reports as deliverables.',
     fallback: 'LI',
-    logo: '../icons/lci-logo.svg',
+    logo: '../icons/lci-logo.png',
     // Reads LCI through the signed-in app.lifecycleinsights.io tab (lci.js). ScalePad CS is read with
     // the API key in Settings or, without one, through the signed-in lm.scalepad.com tab.
     origins: ['https://app.lifecycleinsights.io/*', 'https://lm.scalepad.com/*'],

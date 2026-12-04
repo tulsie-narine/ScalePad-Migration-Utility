@@ -1,4 +1,4 @@
-importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js', 'lci.js');
+importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js', 'lci.js', 'lci-migrate-bg.js');
 
 const API_BASE = 'https://api.scalepad.com';
 const LMX_REQUEST_TIMEOUT_MS = 30000;
@@ -60,9 +60,9 @@ async function lmxFetchOnce(path, { method, body, key }) {
       method,
       headers: {
         'x-api-key': key,
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
     const text = await res.text();
@@ -2154,7 +2154,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
 const BACKUP_KIND = 'scalepad-migration-utility-backup';
 // Everything that stops a re-run from duplicating work.
-const BACKUP_LEDGER_KEYS = ['propelMigrationLedger', 'controlmapTenantLedger', 'tenantMigrationLedger', 'controlmapSyncItems', 'vantaMigrationLedger', 'drataMigrationLedger'];
+const BACKUP_LEDGER_KEYS = ['propelMigrationLedger', 'controlmapTenantLedger', 'tenantMigrationLedger', 'controlmapSyncItems', 'vantaMigrationLedger', 'drataMigrationLedger', 'lciMigrationLedger'];
 const BACKUP_SETTING_KEYS = ['evaluateUserId', 'uiPrefs'];
 const BACKUP_SETTING_PREFIXES = ['propelClientMap']; // saved client matches, one key per source
 
@@ -2275,6 +2275,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case 'SET_EVALUATE_USER':
           await setEvaluateUser(message.evaluateUserId);
           return sendResponse({ ok: true });
+        case 'LCIM_MIGRATE_CLIENT':
+          return sendResponse({ ok: true, data: await lcimMigrateClient(message) });
+        case 'LCIM_FORGET_CLIENT':
+          return sendResponse({ ok: true, data: await lcimForgetClient(message.destClientId) });
+        case 'LCIM_LEDGER':
+          return sendResponse({ ok: true, data: await lcimLedger() });
         case 'LIST_LMX_CLIENTS':
           return sendResponse({ ok: true, data: await allLmxClients() });
         case 'RECENT_EVALUATORS':

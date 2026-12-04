@@ -63,6 +63,13 @@
       if (!/^get_/.test(operation)) throw new Error('Refusing a non-read Lifecycle Insights operation.');
       return call(path, { userId, operation, payload: payload || {} });
     };
+    const signArtifacts = async (path, meetings) => {
+      for (const m of meetings) for (const a of m.artifacts || []) {
+        if (!a.path) continue;
+        try { a.url = (await call(path, { operation: 'generate_presigned_url', user_id: userId, payload: { report_path: a.path } }))?.presigned_url || ''; } catch (_e) { a.url = ''; }
+      }
+      return meetings;
+    };
     const pick = (o, keys) => { const out = {}; for (const k of keys) if (o && o[k] !== undefined) out[k] = o[k]; return out; };
 
     try {
@@ -133,6 +140,72 @@
             return (r?.assessments || []).map((a) => pick(a, ['assessment_event_id', 'assessment_template_id', 'assessment_template_moniker', 'event_type_moniker', 'assessment_date', 'display_score', 'total_items', 'nbr_items_answered', 'pct_complete']));
           }),
         ]);
+        return out;
+      }
+      // Full records for migrating one client: everything the comparison reads, plus note text,
+      // whole assessment events (questions, choices, answers, comments) and Report Builder content.
+      if (args.mode === 'migrate') {
+        const C = args.companyId;
+        const base = 'tenant/' + T + '/company/' + C + '/';
+        const want = new Set(args.types || []);
+        const out = { ok: true, errors: {} };
+        const job = async (type, fn) => {
+          if (!want.has(type)) return;
+          try { out[type] = await fn(); } catch (e) { out.errors[type] = e.message; if (e.auth) throw e; }
+        };
+        await job('meetings', async () => signArtifacts(base + 'qbrManager', ((await call(base + 'qbrManager'))?.meetings || []).map((m) => ({
+          ...pick(m, ['meeting_id', 'meeting_date', 'meeting_type_moniker', 'meeting_status', 'contact_name', 'account_manager', 'display_score']),
+          notes: (m.meeting_notes || []).map((n) => pick(n, ['meeting_note_id', 'meeting_note_date', 'meeting_note', 'meeting_note_user'])),
+          artifacts: (m.artifacts || []).map((a) => (typeof a === 'string' ? { name: a } : { name: a.moniker || a.file_name || a.name || 'Attachment', path: a.report_path || '' })),
+          linked: (m.linked_recommendations || []).map((r) => r.tenant_company_project_id || r.project_id || r.id).filter(Boolean),
+        }))));
+        await job('initiatives', async () => (await call(base + 'projectList'))?.projects || []);
+        await job('agreements', async () => (await call(base + 'contracts'))?.contracts || []);
+        await job('assetTypes', async () => (await call(base + 'companyAssetType'))?.assetTypes || []);
+        await job('assessments', async () => {
+          const events = (await op(base + 'assessmentEvents/', 'get_events'))?.assessments || [];
+          const full = [];
+          for (const ev of events) {
+            const r = await op(base + 'assessmentEvents/', 'get_event', { assessmentEventId: ev.assessment_event_id });
+            const a = r?.assessment || {};
+            full.push({
+              ...pick(ev, ['assessment_event_id', 'assessment_template_id', 'assessment_template_moniker', 'event_type_moniker', 'assessment_date', 'display_score', 'total_items', 'nbr_items_answered', 'pct_complete', 'performed_by_name', 'comments']),
+              template_description: a.assessment_template_description || '',
+              categories: (a.assessment_categories || []).map((c) => ({
+                id: c.assessment_template_category_id, title: c.category_moniker, description: c.category_description || '', weight: Number(c.category_weight) || 1,
+                items: (c.category_items || []).map((i) => ({
+                  id: i.assessment_item_id, title: i.assessment_item_moniker, weight: Number(i.item_weight) || 1,
+                  instructions: i.scoring_instructions || '', explanation: i.item_explanation || '',
+                  publicComment: i.public_comments || '', privateComment: i.private_comments || '',
+                  choices: (i.choices || []).map((x) => ({ id: x.assessment_item_choice_id, text: String(x.choice_moniker || '').trim(), score: x.score_moniker, selected: !!x.selected || (i.assessment_item_choice_id != null && x.assessment_item_choice_id === i.assessment_item_choice_id) })),
+                })),
+              })),
+            });
+          }
+          return full;
+        });
+        await job('deliverables', async () => {
+          // The full template list is large (LCI hands it over through a signed download), so it is
+          // fetched once per page load and kept for the run.
+          const cache = window.__lciReportBuilder;
+          let all = cache && Date.now() - cache.at < 15 * 60000 ? cache.data : null;
+          if (!all) {
+            let r = await call('tenant/' + T + '/reportBuilder?fetchAllProps=yes');
+            if (r && r.s3_key && !r.templates) r = await (await fetch(r.s3_key)).json();
+            all = r?.templates || [];
+            window.__lciReportBuilder = { at: Date.now(), data: all };
+          }
+          const match = new RegExp(args.reportTemplateMatch || 'lackovic', 'i');
+          const key = String(C);
+          return all.filter((t) => match.test(t.template_moniker || '')).map((t) => ({
+            template_id: t.template_id, name: t.template_moniker,
+            hasClient: (t.report_components || []).some((c) => c.properties && c.properties[key]),
+            components: (t.report_components || []).slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)).map((c) => ({
+              moniker: c.moniker, type: c.type,
+              html: c.type === 'wysiwyg' ? (c.properties?.[key]?.activeFlag === false ? '' : c.properties?.[key]?.content || '') : undefined,
+            })),
+          })).filter((t) => t.hasClient);
+        });
         return out;
       }
       return { ok: false, error: 'Unknown Lifecycle Insights read: ' + args.mode };

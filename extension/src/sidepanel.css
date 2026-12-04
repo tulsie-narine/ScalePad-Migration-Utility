@@ -684,3 +684,5 @@ body.actionbar-open .toast { bottom: 110px; }
 .lcir-fold > summary::-webkit-details-marker { display: none; }
 .lcir-fold > summary small { color: var(--text-3); font-size: 12px; }
 .lcir-fold[open] > summary { margin-bottom: 12px; }
+.lcim-row { display: grid; grid-template-columns: auto 1fr minmax(0, 46%); align-items: center; }
+.lcim-row select { min-width: 0; width: 100%; }

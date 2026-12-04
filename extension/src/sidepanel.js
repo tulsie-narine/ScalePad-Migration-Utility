@@ -241,7 +241,9 @@ function guideCard(id, { collapsed, remember = false } = {}) {
 
 /** The guide that sits at the top of a tool, if it has one. */
 function inlineGuide(topic) {
-  return GUIDE_INLINE[topic] ? guideCard(GUIDE_INLINE[topic], { remember: true }) : '';
+  // Lifecycle Insights shows the guide for the mode in use (Migrate is the default).
+  const id = topic === 'lifecycleinsights' && (typeof lcirState !== 'function' || (lcirState().mode || 'migrate') === 'migrate') ? 'lci-migrate' : GUIDE_INLINE[topic];
+  return id ? guideCard(id, { remember: true }) : '';
 }
 
 function helpButton(topic) {

@@ -48,7 +48,7 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **Propel Your MSP** | ScalePad CS | Questionnaires, project templates, audits, roadmaps | ✅ Available |
 | **MyITProcess** | ScalePad CS | Review templates, Alignment reviews, Strategy recommendations | ✅ Available |
 | **Strategy Overview** | ScalePad CS | Strategy templates, report assessments, IT Plan, Initiatives | ✅ Available |
-| **Lifecycle Insights** | ScalePad CS | Comparison report: what LCI's own migration brought across, per client (read-only; gap migration later) | 🧪 In progress |
+| **Lifecycle Insights** | ScalePad CS | Comparison report of what LCI's own migration brought across, and a full client migration (meetings + notes, initiatives, agreements, asset lifecycle, assessments, Report Builder → deliverables) | 🧪 In progress |
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
 | **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
 | **Vanta** | ControlMap | Controls, evidence and files, policies, risks, vendors | 🧪 In progress |
@@ -230,7 +230,7 @@ IT Plan items are scheduled from their dates, budget month, or Year › Quarter 
 
 ### Lifecycle Insights comparison report
 
-Lifecycle Insights (LCI) has its own **Migrate Data to Lifecycle Manager** tool. This report checks, client by client, what it actually brought across. It is **read-only**: nothing is created, changed or deleted in either app. Migrating what's missing comes in a later version.
+Lifecycle Insights (LCI) has its own **Migrate Data to Lifecycle Manager** tool. This report checks, client by client, what it actually brought across. The report is **read-only**: nothing is created, changed or deleted in either app. To copy data across, see *Migrating Lifecycle Insights clients* below.
 
 1. Sign in to Lifecycle Insights at `app.lifecycleinsights.io`. For ScalePad CS, either add an API key in **Settings**, or open `lm.scalepad.com` and sign in (reload that tab once if it was open before this version was installed). Keep the tabs open.
 2. Click **Lifecycle Insights** and **Allow Page Access**.
@@ -249,6 +249,21 @@ Lifecycle Insights (LCI) has its own **Migrate Data to Lifecycle Manager** tool.
 | Assessment templates | Assessment templates | Name (account-wide) | Item count |
 
 Each record is **Matched**, **Matched with differences** (fields and both values listed), **Missing in ScalePad CS**, or **Only in ScalePad CS**. Names ignore capitals, punctuation and the "Migrated from LCI" suffix LCI adds. Only in ScalePad CS is normal for records from elsewhere, such as PSA-synced agreements and built-in hardware types. Scores are calculated differently in the two apps, so compare items answered first. The last report is kept in this browser.
+
+#### Migrating Lifecycle Insights clients
+
+Choose **Migrate** on the Lifecycle Insights screen to create a client's Lifecycle Insights data in ScalePad CS. It writes with the **API key in Settings**, into whichever account that key belongs to (a sandbox works for testing), and never writes to Lifecycle Insights. Each Lifecycle Insights client is paired by hand with a ScalePad CS client (same-name clients are matched for you, and picks are remembered).
+
+| Lifecycle Insights | ScalePad CS | Notes |
+|---|---|---|
+| Recommendations | Initiatives | Name, description, schedule (month range), priority, status, labor / materials / replacement cost lines, recurring cost (monthly). Owner: the default assigned user. |
+| Business reviews + notes | Meetings + notes | Title is the meeting type and date; contact, account manager and score go in the agenda. Notes keep their formatting and are linked to the meeting, as are linked recommendations. Type is matched by name; calendar sync is off. |
+| Contracts | Agreements (manual) | Name, vendor, cost, billing cycle, start / end, auto-renew. |
+| Asset type lifecycle | Client hardware settings | Matched by type name. Months become whole years (1–9); replacement cost carried. |
+| Assessment events | Assessments | The template is created from the event (one criterion per LCI choice, same labels), then answers, public / private comments and a summary with the LCI score. Weights are spread evenly. |
+| Report Builder | Deliverables | For each Report Builder template the client has (name contains *Lackovic* by default): the client's written sections (e.g. the agenda) become Custom rich-text sections; assessment, contracts, roadmap, assets, M365, tickets and SmileBack become ScalePad CS data sections when the client has them. |
+
+Every record is written to a ledger (`lciMigrationLedger`, included in **Settings › Backup**) right after it is created, so a re-run skips it. After wiping a client in ScalePad CS, click **Forget migrated records** for that client before migrating it again.
 
 ### Vanta → ControlMap
 
@@ -456,7 +471,7 @@ Every item is also collected in the **Migration issues** centre (the clipboard i
 
 - **Your source-app password is never seen or stored.** The utility works inside your own signed-in browser tab, and the session stays in that page.
 - **The ScalePad API key** is stored only in this browser profile and is sent only to `api.scalepad.com`.
-- **Source apps are read-only.** Nothing in Propel, MyITProcess, Strategy Overview or Lifecycle Insights is changed. The Lifecycle Insights report only reads ScalePad CS too; without an API key it reads through your signed-in `lm.scalepad.com` tab, borrowing that page's session in page memory only.
+- **Source apps are read-only.** Nothing in Propel, MyITProcess, Strategy Overview or Lifecycle Insights is changed. The Lifecycle Insights migration writes to ScalePad CS only with your API key; the report only reads ScalePad CS, and without an API key it reads through your signed-in `lm.scalepad.com` tab, borrowing that page's session in page memory only.
 - **Site access is opt-in.** Chrome asks before the utility can read each site, and you can remove access any time in `chrome://extensions`.
 
 ---
@@ -491,6 +506,8 @@ extension/
     ├── so-auth-hook.js         Strategy Overview session hook (page world)
     ├── lci.js                  Lifecycle Insights and ScalePad CS page readers, comparison engine, CSV
     ├── lci-report.js           Lifecycle Insights comparison report (panel UI)
+    ├── lci-migrate.js          Lifecycle Insights migration (panel UI)
+    ├── lci-migrate-bg.js       Lifecycle Insights migration writer (background, API key)
     ├── lm-auth-hook.js         ScalePad CS web app session hook (page world)
     ├── background.js           ScalePad API calls, migration writes, ledgers, utilities
     └── sidepanel-context.js    Active-page context capture

@@ -31,7 +31,12 @@ async function lcirFindTabs() {
     chrome.tabs.query({ url: 'https://app.lifecycleinsights.io/*' }).catch(() => []),
     chrome.tabs.query({ url: 'https://lm.scalepad.com/*' }).catch(() => []),
   ]);
-  s.tabs = { lci: lci[0] || null, lm: lm[0] || null };
+  // Prefer the tab the user is looking at, then the most recently used: an old, discarded or
+  // error-page tab on the same site can't be read, and the first match is often one of those.
+  const rank = (t) => (t.active ? 2e13 : 0) + (t.lastAccessed || 0) - (t.discarded ? 1e13 : 0);
+  const order = (list) => list.slice().sort((a, b) => rank(b) - rank(a));
+  s.tabList = { lci: order(lci), lm: order(lm) };
+  s.tabs = { lci: s.tabList.lci[0] || null, lm: s.tabList.lm[0] || null };
   return s.tabs;
 }
 
@@ -40,7 +45,11 @@ async function lcirExec(tabId, func, args) {
     const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args: [args], world: 'MAIN' });
     return result?.result || { ok: false, error: 'The page did not return any data.' };
   } catch (error) {
-    return { ok: false, error: /Cannot access|permission/i.test(error.message || '') ? 'Page access is needed. Click Allow page access above.' : (error.message || String(error)) };
+    const raw = error.message || String(error);
+    // Show the browser's own reason too: Edge and Chrome refuse for several different causes.
+    return /Cannot access|permission|host/i.test(raw)
+      ? { ok: false, access: true, error: 'The browser would not let the utility read this tab (' + raw + '). Click Allow page access again, then Load clients. If it still fails, set this extension’s Site access to “On all sites” (or add app.lifecycleinsights.io) in the browser’s extension settings.' }
+      : { ok: false, error: raw };
   }
 }
 
@@ -59,9 +68,15 @@ async function lcirReloadAndWait(tabId, ready) {
 
 async function lcirReadLci(args) {
   const s = lcirState();
-  if (!s.tabs.lci) await lcirFindTabs();
+  await lcirFindTabs(); // the tab may have been closed, reopened or discarded since the last read
   if (!s.tabs.lci) return { ok: false, error: 'Open Lifecycle Insights in a tab and sign in, then try again.' };
-  const first = await lcirExec(s.tabs.lci.id, LCIR().lciPageRead, args);
+  let first = await lcirExec(s.tabs.lci.id, LCIR().lciPageRead, args);
+  // A tab that can't be scripted: try the other Lifecycle Insights tabs before giving up.
+  for (const t of (s.tabList?.lci || []).slice(1)) {
+    if (!first.access) break;
+    const next = await lcirExec(t.id, LCIR().lciPageRead, args);
+    if (!next.access) { s.tabs.lci = t; first = next; }
+  }
   if (first.ok || !first.auth) return first;
   await lcirReloadAndWait(s.tabs.lci.id);
   return lcirExec(s.tabs.lci.id, LCIR().lciPageRead, args);
@@ -97,6 +112,7 @@ async function lcirLoadSetup() {
   await lcirFindTabs();
   const [lci, sp] = await Promise.all([lcirReadLci({ mode: 'setup' }), lcirReadSp(LCIR().spAccountReqs())]);
   s.loading = false;
+  s.accessError = !lci.ok && !!lci.access;
   if (!lci.ok) s.error = lci.error;
   else if (!sp.ok) s.error = sp.error;
   else {
@@ -247,8 +263,17 @@ function renderLciReport(source) {
   const granted = !!state.access[source.id];
   const body = [];
 
-  body.push(h('div', { class: 'callout callout-info', style: 'margin:0 0 12px' }, icon('eye'),
-    h('div', {}, h('strong', { text: 'Report only. ' }), 'Nothing is written to Lifecycle Insights or ScalePad CS. Migrating what’s missing comes in a later version.')));
+  const mode = s.mode || 'migrate';
+  const migrate = mode === 'migrate';
+  const busy = !!s.run?.running || !!s.mig?.run?.running;
+  const modeBtn = (id, label) => h('button', { class: 'seg-btn' + (mode === id ? ' is-active' : ''), type: 'button', role: 'tab', 'aria-selected': String(mode === id),
+    disabled: busy && mode !== id, onclick: () => { s.mode = id; rerenderLcir(); } }, label);
+  body.push(h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Lifecycle Insights mode' }, modeBtn('migrate', 'Migrate'), modeBtn('compare', 'Compare')));
+  body.push(migrate
+    ? h('div', { class: 'callout callout-info', style: 'margin:0 0 12px' }, icon('swap'),
+      h('div', {}, h('strong', { text: 'Migration. ' }), 'Reads Lifecycle Insights and creates the records in ScalePad CS with your API key. Nothing is written to Lifecycle Insights.'))
+    : h('div', { class: 'callout callout-info', style: 'margin:0 0 12px' }, icon('eye'),
+      h('div', {}, h('strong', { text: 'Report only. ' }), 'Nothing is written to Lifecycle Insights or ScalePad CS. Switch to Migrate to copy the data across.')));
 
   // Connect
   const spLine = isConnected()
@@ -267,11 +292,18 @@ function renderLciReport(source) {
       h('button', { class: 'btn ' + (s.setup ? 'btn-secondary' : 'btn-primary') + ' btn-sm', type: 'button', disabled: !granted || s.loading || s.run?.running, onclick: lcirLoadSetup },
         icon('refresh'), s.loading ? 'Loading…' : s.setup ? 'Reload clients' : 'Load clients'),
       h('button', { class: 'link-btn', type: 'button', onclick: async () => { await lcirFindTabs(); rerenderLcir(); } }, 'Check tabs again')),
-    s.error ? h('div', { class: 'callout callout-warn', style: 'margin-top:10px' }, icon('alert'), h('div', { text: s.error })) : ''));
+    s.error ? h('div', { class: 'callout callout-warn', style: 'margin-top:10px' }, icon('alert'), h('div', { text: s.error })) : '',
+    s.error && s.accessError ? h('button', { class: 'btn btn-primary btn-sm', type: 'button', style: 'margin-top:8px', onclick: async () => {
+      // Ask again even when the browser reports the permission as held: re-granting fixes a withheld site access.
+      const ok = await new Promise((r) => chrome.permissions.request({ origins: source.origins }, (g) => r(!chrome.runtime.lastError && !!g)));
+      if (ok) { state.access[source.id] = true; s.error = null; s.accessError = false; await lcirLoadSetup(); }
+      else showToast('Page access was not granted.');
+    } }, icon('lock'), 'Allow page access again') : ''));
 
   // A finished report leads; the setup below it folds away so the results aren't pushed off screen.
-  if (s.run?.running) body.push(renderLcirProgress());
-  if (s.report && s.openClient) body.push(renderLcirClient());
+  if (migrate) body.push(...renderLcimPanel());
+  if (!migrate && s.run?.running) body.push(renderLcirProgress());
+  if (migrate) { /* migration panel only */ } else if (s.report && s.openClient) body.push(renderLcirClient());
   else {
     if (s.report) body.push(renderLcirReportBody());
     if (s.setup) {
@@ -334,14 +366,15 @@ function renderLcirPicker() {
   const shownIds = list.map((m) => String(m.lci_tenant_company_id));
   const allShownOn = shownIds.length && shownIds.every((id) => s.selected.has(id));
   const typeChip = (t) => {
-    const on = s.types.has(t.id);
-    return h('button', { class: 'chip-toggle' + (on ? ' is-on' : ''), type: 'button', 'aria-pressed': String(on), disabled: running,
-      onclick: () => { on ? s.types.delete(t.id) : s.types.add(t.id); rerenderLcir(); } }, on ? icon('check') : '', t.lci);
+    const box = h('input', { type: 'checkbox', disabled: running });
+    box.checked = s.types.has(t.id);
+    box.addEventListener('change', () => { box.checked ? s.types.add(t.id) : s.types.delete(t.id); rerenderLcir(); });
+    return h('label', { class: 'toggle-chip' + (running ? ' is-disabled' : '') }, box, t.lci);
   };
   return h('section', { class: 'card' },
     h('h2', { class: 'card-title', text: 'Clients to compare' }),
     h('p', { class: 'muted small', text: s.setup.mappings.length + ' clients are linked in LCI’s migration mapping. Each is compared with the ScalePad CS client it’s linked to.' }),
-    h('div', { class: 'lcir-types' }, ...L.TYPES.map(typeChip)),
+    h('div', { class: 'type-grid' }, ...L.TYPES.map(typeChip)),
     h('p', { class: 'muted small', text: 'Recommendation and assessment templates are compared once for the whole account.' }),
     h('div', { class: 'lcir-search client-search' }, search),
     h('div', { class: 'review-toolbar', style: 'margin-top:0' },
@@ -372,7 +405,7 @@ function renderLcirProgress() {
 
 function mountLcirBar() {
   const s = lcirState();
-  if (!s.setup && !s.run?.running) { clearActionBar(); return; }
+  if ((!s.setup && !s.run?.running) || (s.mode || 'migrate') === 'migrate') { clearActionBar(); return; }
   const r = s.run;
   if (r?.running) {
     mountActionBar(h('div', { class: 'action-bar' },
