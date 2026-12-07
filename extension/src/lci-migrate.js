@@ -108,6 +108,104 @@ async function lcimForget(lciId) {
   rerenderLcir();
 }
 
+// ----- Recommendation templates → initiative templates (account-wide) -----
+
+function lcimRt() {
+  const m = lcimState();
+  if (!m.rt) m.rt = { list: null, loading: false, error: null, existing: new Map(), selected: new Set(), results: {}, creating: false };
+  return m.rt;
+}
+
+async function lcimLoadRecTemplates() {
+  const rt = lcimRt();
+  const companyId = lcirState().setup?.mappings?.[0]?.lci_tenant_company_id;
+  rt.loading = true; rt.error = null; rerenderLcir();
+  const [res, names] = await Promise.all([lcirReadLci({ mode: 'recTemplates', companyId }), send({ type: 'LIST_INITIATIVE_TEMPLATE_NAMES' })]);
+  rt.loading = false;
+  if (!res.ok) rt.error = res.error || 'Could not read the Lifecycle Insights recommendation templates.';
+  else rt.list = (res.templates || []).slice().sort((a, b) => String(a.moniker).localeCompare(String(b.moniker)));
+  if (names.ok) rt.existing = new Map(names.data.map((t) => [t.name.trim().toLowerCase(), t.id]));
+  else if (!rt.error) rt.error = names.error || 'Could not list the ScalePad CS initiative templates.';
+  rerenderLcir();
+}
+
+const lcimRtExisting = (t) => lcimRt().existing.get(String(t.moniker || '').trim().toLowerCase()) || null;
+const lcimRtSelectable = (t) => !lcimRtExisting(t) && lcimRt().results[t.tenant_project_template_id]?.status !== 'created';
+
+async function lcimCreateRecTemplates() {
+  const rt = lcimRt();
+  const items = rt.list.filter((t) => rt.selected.has(t.tenant_project_template_id) && lcimRtSelectable(t));
+  if (!items.length) return;
+  rt.creating = true;
+  let created = 0;
+  for (const t of items) {
+    const id = t.tenant_project_template_id;
+    rt.results[id] = { status: 'creating' };
+    rerenderLcir();
+    const res = await send({ type: 'LCIM_CREATE_INITIATIVE_TEMPLATE', template: t });
+    if (res.ok) {
+      rt.results[id] = { status: 'created', notes: res.data.notes || [] };
+      rt.existing.set(String(t.moniker).trim().toLowerCase(), res.data.templateId);
+      rt.selected.delete(id);
+      if (!res.data.skipped) created++;
+    } else rt.results[id] = { status: 'failed', error: res.error || 'Unknown error' };
+  }
+  rt.creating = false;
+  rerenderLcir();
+  if (created) await recordEvent('Created initiative templates', created + ' from Lifecycle Insights recommendation templates').catch(() => {});
+  showToast(created + ' of ' + items.length + ' initiative template' + (items.length === 1 ? '' : 's') + ' created in ScalePad CS.');
+}
+
+function renderLcimRecTemplates() {
+  const rt = lcimRt();
+  const intro = h('p', { class: 'muted small', text: 'Each template you pick becomes an initiative template in ScalePad CS: name, description (as the executive summary), labor and materials as one-time costs, recurring charges as recurring costs, and priority as a tag. Templates whose name already exists in ScalePad CS are skipped.' });
+  if (!rt.list) {
+    return h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Recommendation templates → initiative templates' }), intro,
+      rt.error ? h('div', { class: 'callout callout-warn', style: 'margin-bottom:10px' }, icon('alert'), h('div', { text: rt.error })) : '',
+      h('button', { class: 'btn btn-secondary btn-block', type: 'button', disabled: rt.loading, onclick: lcimLoadRecTemplates },
+        icon('scan'), rt.loading ? 'Reading recommendation templates…' : 'Load recommendation templates'));
+  }
+  const selectable = rt.list.filter(lcimRtSelectable);
+  const allOn = selectable.length && selectable.every((t) => rt.selected.has(t.tenant_project_template_id));
+  const picked = rt.list.filter((t) => rt.selected.has(t.tenant_project_template_id) && lcimRtSelectable(t)).length;
+  const row = (t) => {
+    const id = t.tenant_project_template_id;
+    const existing = lcimRtExisting(t);
+    const r = rt.results[id];
+    const locked = !!existing || r?.status === 'created';
+    const box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + t.moniker, disabled: locked || rt.creating });
+    box.checked = rt.selected.has(id) && !locked;
+    box.addEventListener('change', () => { box.checked ? rt.selected.add(id) : rt.selected.delete(id); rerenderLcir(); });
+    let chip = '';
+    if (r?.status === 'creating') chip = h('span', { class: 'chip chip-info', text: 'Creating…' });
+    else if (r?.status === 'created') chip = h('span', { class: 'chip chip-success', title: (r.notes || []).join('\n'), text: 'Created' });
+    else if (r?.status === 'failed') chip = h('span', { class: 'chip chip-danger', title: r.error, text: 'Failed' });
+    else if (existing) chip = h('span', { class: 'chip chip-neutral', title: 'An initiative template with this name already exists in ScalePad CS.', text: 'In ScalePad CS' });
+    else if (t.priority) chip = h('span', { class: 'chip ' + (/high|crit/i.test(t.priority) ? 'chip-warn' : 'chip-neutral'), text: String(t.priority).replace(/^./, (c) => c.toUpperCase()) });
+    const costs = [Number(t.labor_cost) > 0 && 'Labor ' + formatMoney(Number(t.labor_cost)), Number(t.materials_cost) > 0 && 'Materials ' + formatMoney(Number(t.materials_cost)),
+      (t.recurring || []).length && t.recurring.length + ' recurring charge' + (t.recurring.length === 1 ? '' : 's')].filter(Boolean).join(' · ') || 'No costs';
+    return h('div', { class: 'review-item q-item' + (box.checked ? ' is-selected' : '') },
+      h('div', { class: 'review-top' }, box,
+        h('span', { class: 'review-main' }, h('strong', { text: t.moniker }), h('small', { text: costs + (t.description ? ' · ' + String(t.description).replace(/<[^>]*>/g, ' ').trim().slice(0, 80) : '') }),
+          r?.status === 'failed' ? h('small', { class: 'muted', text: 'Failed: ' + r.error }) : ''),
+        h('span', { class: 'row-end' }, chip)));
+  };
+  return h('section', { class: 'card' },
+    h('div', { class: 'review-toolbar', style: 'margin-top:0' },
+      h('h2', { class: 'card-title', text: 'Recommendation templates → initiative templates' }),
+      h('button', { class: 'link-btn', type: 'button', disabled: rt.loading || rt.creating, onclick: () => { rt.list = null; lcimLoadRecTemplates(); } }, rt.loading ? 'Loading…' : 'Reload')),
+    intro,
+    rt.error ? h('div', { class: 'callout callout-warn', style: 'margin-bottom:10px' }, icon('alert'), h('div', { text: rt.error })) : '',
+    !rt.list.length ? h('p', { class: 'muted small', text: 'No recommendation templates in Lifecycle Insights.' }) : '',
+    selectable.length ? h('button', { class: 'link-btn', type: 'button', disabled: rt.creating,
+      onclick: () => { for (const t of selectable) allOn ? rt.selected.delete(t.tenant_project_template_id) : rt.selected.add(t.tenant_project_template_id); rerenderLcir(); } }, allOn ? 'Clear' : 'Select all') : '',
+    h('div', { class: 'q-list' }, ...rt.list.map(row)),
+    h('div', { class: 'picker-actions', style: 'margin-top:10px' },
+      h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: rt.creating || !picked, onclick: lcimCreateRecTemplates },
+        icon('swap'), rt.creating ? 'Creating…' : 'Create ' + picked + ' initiative template' + (picked === 1 ? '' : 's'))));
+}
+
 function renderLcimPanel() {
   const s = lcirState();
   const m = lcimState();
@@ -153,6 +251,8 @@ function renderLcimPanel() {
         return det;
       })));
   }
+
+  out.push(renderLcimRecTemplates());
 
   // Picker
   const n = window.Propel.normName;

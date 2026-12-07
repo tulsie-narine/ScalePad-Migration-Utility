@@ -236,6 +236,7 @@ const GUIDES = {
       { t: 'Open Lifecycle Insights', body: 'Sign in to app.lifecycleinsights.io in this browser and keep the tab open while the migration runs.' },
       { t: 'Switch to Migrate and load clients', body: 'On this screen choose Migrate, then Load clients. Each Lifecycle Insights client is matched to a ScalePad CS client with the same name; change the pick where needed.' },
       { t: 'Pick data and clients', body: 'Choose what to copy: recommendations, business reviews with notes, contracts, asset type lifecycle, assessments (their templates are created as needed) and Report Builder reports. Report Builder reports are rebuilt as deliverables from templates whose name contains the text you give (Lackovic by default).' },
+      { t: 'Recommendation templates (optional)', body: 'Under Recommendation templates → initiative templates, click Load recommendation templates, tick the ones you want (or Select all) and click Create. Each becomes an initiative template with its name, description, labor and materials costs, recurring charges and a priority tag. Templates whose name already exists in ScalePad CS are skipped.' },
       { t: 'Migrate and check the results', body: 'Click Migrate. Each client shows what was created, what was already there, and notes on anything left out. Re-running skips what was migrated before.' },
       { t: 'Starting over on a client', body: 'After deleting a client’s records in ScalePad CS (Client Clean Up), click Forget migrated records for that client so the next run creates everything again.' },
     ],

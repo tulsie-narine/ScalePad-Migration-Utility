@@ -2279,6 +2279,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await lcimMigrateClient(message) });
         case 'LCIM_FORGET_CLIENT':
           return sendResponse({ ok: true, data: await lcimForgetClient(message.destClientId) });
+        case 'LCIM_CREATE_INITIATIVE_TEMPLATE':
+          return sendResponse({ ok: true, data: await lcimCreateInitiativeTemplate(message.template) });
         case 'LCIM_LEDGER':
           return sendResponse({ ok: true, data: await lcimLedger() });
         case 'LIST_LMX_CLIENTS':

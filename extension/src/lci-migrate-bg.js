@@ -195,6 +195,69 @@ async function lcimEnsureTemplate(ev, out) {
   return id;
 }
 
+// LCI billing cycle (via lcimCycle) → initiative recurring frequency, which is Monthly or Yearly only.
+const LCIM_RECURRING = { Monthly: ['Monthly', 1], Quarterly: ['Monthly', 1 / 3], SemiAnnually: ['Monthly', 1 / 6], Annually: ['Yearly', 1] };
+
+/**
+ * POST /initiative-templates body for one LCI recommendation template: name, description as the
+ * executive summary, labor and materials as one-time lines, recurring charges as recurring lines,
+ * priority as a "Priority: …" tag. Returns { payload, notes }.
+ */
+function lcimInitiativeTemplatePayload(t, tagIds) {
+  const notes = [];
+  const oneTime = [['Labor', t.labor_cost], ['Materials', t.materials_cost]]
+    .map(([label, v]) => ({ label, cost_subunits: Math.round(lcimMoney(v) * 100), cost_type: 'Fixed' })).filter((l) => l.cost_subunits > 0);
+  const recurring = [];
+  for (const c of t.recurring || []) {
+    const label = lcimClip([[c.vendor, c.account].filter(Boolean).join(' '), c.description].filter(Boolean).join(' - ') || 'Recurring charge', 380);
+    const cents = Math.round(lcimMoney(c.cost) * 100);
+    const cycle = lcimCycle(c.billing_cycle);
+    if (cycle === 'OneTime') { oneTime.push({ label, cost_subunits: cents, cost_type: 'Fixed' }); notes.push(label + ': one-time charge added to the one-time budget'); continue; }
+    const [frequency, factor] = LCIM_RECURRING[cycle] || ['Monthly', 1];
+    if (!LCIM_RECURRING[cycle]) notes.push(label + ': billing cycle "' + (c.billing_cycle || 'none') + '" not recognised; set to Monthly');
+    else if (factor !== 1) notes.push(label + ': ' + c.billing_cycle + ' converted to ' + frequency);
+    recurring.push({ label: lcimClip(label + (factor !== 1 ? ' (converted from ' + c.billing_cycle + ')' : ''), 400), cost_subunits: Math.round(cents * factor), cost_type: 'Fixed', frequency });
+  }
+  let order = 0;
+  for (const l of oneTime) l.display_order = order++;
+  for (const l of recurring) l.display_order = order++;
+  const desc = lcimPlain(t.description);
+  return {
+    notes,
+    payload: { initiative_template: {
+      name: lcimClip(t.moniker || 'Recommendation template', 250),
+      executive_summary_json: desc ? lcimDocText(desc) : null,
+      business_value_json: null,
+      budget_line_items: oneTime,
+      recurring_line_items: recurring,
+      action_items: [],
+      tag_ids: tagIds || [],
+      budget_model: 'flat',
+      cost_type: oneTime.length && recurring.length ? 'one_time_plus_recurring' : recurring.length ? 'recurring' : oneTime.length ? 'one_time' : null,
+      duration: null,
+    } },
+  };
+}
+
+/** Create one initiative template from an LCI recommendation template; account-wide, tracked in the ledger. */
+async function lcimCreateInitiativeTemplate(t) {
+  const key = 'account|initiativeTemplate|' + t.tenant_project_template_id;
+  const known = await lcimKnown(await lcimLedger(), key, (id) => '/cs/v1/initiative-templates/' + id);
+  if (known) return { templateId: known, skipped: true, notes: [] };
+  const pr = lcimPriority(t.priority);
+  const tagIds = pr ? await ensureInitiativeTags(['Priority: ' + pr]) : [];
+  const { payload, notes } = lcimInitiativeTemplatePayload(t, tagIds);
+  let created;
+  try { created = await lmx.createInitiativeTemplate(payload); }
+  catch (error) {
+    if (/-> 403/.test(error.message)) throw new Error('The ScalePad CS API firewall rejected some of this template\'s text (HTTP 403). Check the API key\'s permissions, or shorten the description.');
+    throw error;
+  }
+  const id = created.initiative_template_id || created.id;
+  await lcimRecord(key, id);
+  return { templateId: id, notes };
+}
+
 /**
  * Migrate one LCI client into one ScalePad CS client.
  * data: the panel's converted records; each rich-text field arrives as a ProseMirror JSON string.

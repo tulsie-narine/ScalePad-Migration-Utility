@@ -105,6 +105,20 @@
         };
       }
 
+      // Every recommendation template with what migrating it needs: description and recurring charges.
+      // LCI serves the account's templates under any company id.
+      if (args.mode === 'recTemplates') {
+        if (!args.companyId) return { ok: false, error: 'Load clients first: Lifecycle Insights lists templates through a client.' };
+        const r = await op('tenant/' + T + '/company/' + args.companyId + '/projecttemplate/0', 'get_tenant_templates', { project: { tenant_company_project_id: 0 } });
+        return {
+          ok: true,
+          templates: (r?.templates || []).map((t) => ({
+            ...pick(t, ['tenant_project_template_id', 'moniker', 'priority', 'description', 'labor_cost', 'materials_cost']),
+            recurring: (t.project_contracts || []).map((c) => pick(c, ['vendor', 'account', 'description', 'cost', 'billing_cycle'])),
+          })),
+        };
+      }
+
       if (args.mode === 'client') {
         const C = args.companyId;
         const base = 'tenant/' + T + '/company/' + C + '/';
