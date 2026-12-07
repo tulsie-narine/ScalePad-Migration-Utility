@@ -6,7 +6,7 @@
 const LCIM_PAIRS_KEY = 'lciMigratePairs';
 const LCIM_TYPES = [
   { id: 'initiatives', label: 'Recommendations → initiatives' },
-  { id: 'meetings', label: 'Business reviews + notes → one “LCI Transferred Meeting Notes” meeting' },
+  { id: 'meetings', label: 'Business reviews + notes → meetings' },
   { id: 'agreements', label: 'Contracts → agreements' },
   { id: 'assetTypes', label: 'Asset type lifecycle → client hardware settings' },
   { id: 'assessments', label: 'Assessments (+ templates) → assessments' },

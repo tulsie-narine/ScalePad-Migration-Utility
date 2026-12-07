@@ -71,53 +71,20 @@ async function lcimKnown(ledger, key, path) {
   const l = await lcimLedger(); delete l[key]; await chrome.storage.local.set({ [LCIM_LEDGER_KEY]: l });
   return null;
 }
-const LCIM_ROLLUP_TITLE = 'LCI Transferred Meeting Notes';
-/** Reviews newest first (undated last); each review's notes newest first. */
-function lcimSortReviews(meetings) {
-  const day = (v) => lcimDay(v) || '';
-  return (meetings || []).map((m) => ({ ...m, notes: (m.notes || []).slice().sort((a, b) => day(b.meeting_note_date).localeCompare(day(a.meeting_note_date))) }))
-    .sort((a, b) => day(b.meeting_date).localeCompare(day(a.meeting_date)) || Number(b.meeting_id || 0) - Number(a.meeting_id || 0));
-}
-/** "QBR - 2026-12-03 - Cassidy Lackovic": how a review is named everywhere in the roll-up. */
-function lcimReviewTitle(m) {
-  return [lcimShortType(m.meeting_type_moniker || 'Business Review'), lcimDay(m.meeting_date), lcimPerson(m.account_manager)].filter(Boolean).join(' - ');
-}
-/** "2026-12-03 QBR - Network diagram.pdf": attachment named after its review, extension kept. */
-function lcimAttachmentName(m, name) {
-  const file = String(name || 'Attachment').replace(/[\\/:*?"<>|]+/g, ' ').trim();
-  const ext = (file.match(/\.[a-z0-9]{1,5}$/i) || [''])[0];
-  const prefix = [lcimDay(m.meeting_date), lcimShortType(m.meeting_type_moniker || 'Business Review')].filter(Boolean).join(' ') + ' - ';
-  return lcimClip(prefix + file.slice(0, file.length - ext.length), 150 - ext.length) + ext;
-}
-/**
- * Roll-up agenda: a short intro, then every review newest first with its facts, its attachments
- * (named as they appear in linked items) and its notes. Notes with a linkTitle are linked notes,
- * so the agenda names them instead; with inAgenda false every note is treated that way.
- */
-function lcimRollupAgenda(reviews, { inAgenda = true } = {}) {
-  const p = (t, marks) => ({ type: 'paragraph', content: [marks ? { type: 'text', text: t, marks } : { type: 'text', text: t }] });
-  const bold = [{ type: 'bold' }];
-  const dated = reviews.map((r) => lcimDay(r.meeting_date)).filter(Boolean);
-  const content = [p(reviews.length + ' business review' + (reviews.length === 1 ? '' : 's') + ' from Lifecycle Insights' + (dated.length ? ' (' + dated[dated.length - 1] + ' to ' + dated[0] + ')' : '') + ', newest first. Attachments and long notes are under Linked items, named with the review date.')];
-  for (const r of reviews) {
-    content.push(p('-'.repeat(70)), { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: lcimReviewTitle(r) }] });
-    const facts = [r.meeting_status && 'Status: ' + r.meeting_status, 'LCI review score: ' + (r.display_score || '--'),
-      r.contact_name && 'Client contact: ' + lcimPerson(r.contact_name), r.account_manager && 'Account manager: ' + lcimPerson(r.account_manager)].filter(Boolean);
-    content.push(p(facts.join(' | ')));
-    if ((r.artifacts || []).length) {
-      content.push(p('Attachments (in Linked items):', bold),
-        { type: 'bulletList', content: r.artifacts.map((a) => ({ type: 'listItem', content: [p(lcimAttachmentName(r, a.name))] })) });
-    }
-    if (!(r.notes || []).length) { content.push(p('No notes in Lifecycle Insights.')); continue; }
-    for (const n of r.notes) {
-      content.push({ type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: ['Notes', lcimDay(n.meeting_note_date), lcimPerson(n.meeting_note_user)].filter(Boolean).join(' - ') }] });
-      if (!inAgenda || n.linkTitle) { content.push(p('In Linked items: "' + (n.linkTitle || lcimReviewTitle(r) + ' - Notes') + '"')); continue; }
-      let body = null;
-      try { body = n.doc ? JSON.parse(n.doc).content : null; } catch (_e) { body = null; }
-      content.push(...(body && body.length ? body : String(n.meeting_note || '').replace(/<[^>]*>/g, ' ').split(/\n+/).filter((t) => t.trim()).map((t) => p(t))));
-    }
+/** Agenda: the LCI facts, then each note under a heading, keeping the note's own formatting. */
+function lcimAgenda(facts, notes) {
+  const content = [];
+  const p = (t) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] });
+  if (facts.length) content.push(...facts.map(p));
+  if (facts.length && notes.length) content.push(p('-'.repeat(70)));
+  for (const n of notes) {
+    const head = ['Meeting notes', lcimDay(n.meeting_note_date), lcimPerson(n.meeting_note_user)].filter(Boolean).join(' - ');
+    content.push({ type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: head }] });
+    let body = null;
+    try { body = n.doc ? JSON.parse(n.doc).content : null; } catch (_e) { body = null; }
+    content.push(...(body && body.length ? body : String(n.meeting_note || '').replace(/<[^>]*>/g, ' ').split(/\n+/).filter((t) => t.trim()).map(p)));
   }
-  return JSON.stringify({ type: 'doc', content });
+  return content.length ? JSON.stringify({ type: 'doc', content }) : null;
 }
 /** "Quarterly Business Review" → "QBR": three-word-plus meeting types become their initials in titles. */
 function lcimShortType(t) {
@@ -337,120 +304,136 @@ async function lcimMigrateClient({ dst, lci, data = {}, objects = {}, evaluatorI
   }
   for (const [k, v] of Object.entries(ledger)) { const m = k.match(/\|initiative\|(.+)$/); if (k.startsWith(dst.id + '|') && m && !initiativeMap[m[1]]) initiativeMap[m[1]] = v; }
 
-  // ----- Meetings: every LCI business review rolled into one ScalePad CS meeting per client -----
-  // One "LCI Transferred Meeting Notes" meeting holds the whole history, newest review first, so
-  // nobody has to open reviews one by one. Attachments and long notes go in its linked items,
-  // each named after the review it came from (date, type, account manager).
-  // A client migrated before 1.15 has one meeting per review; adding the roll-up would duplicate them.
-  const perReview = Object.keys(ledger).filter((k) => k.startsWith(dst.id + '|meeting|')).length;
-  if (objects.meetings && (data.meetings || []).length && perReview) {
-    bump('meetings', 'skipped');
-    out.warnings.push('Business reviews were migrated here earlier as ' + perReview + ' separate meeting(s), so "' + LCIM_ROLLUP_TITLE + '" was not created. To switch, delete those meetings in ScalePad CS (Client Clean Up), use "Forget migrated records" for this client, then migrate again.');
-  } else if (objects.meetings && (data.meetings || []).length) {
-    const reviews = lcimSortReviews(data.meetings);
-    const key = lk('meetingRollup', 'all');
-    let meetingId = await lcimKnown(ledger, key, (id) => '/cs/v1/meetings/' + id);
-    const fresh = !meetingId;
-    const textLen = (n) => String(n.meeting_note || '').replace(/<[^>]*>/g, '').length || String(n.doc || '').length / 3;
-    // Notes too long for the agenda become linked notes; the agenda points at them by title.
-    for (const r of reviews) for (const n of r.notes) n.linkTitle = textLen(n) > LCIM_AGENDA_NOTE_MAX ? lcimClip(lcimReviewTitle(r) + ' - Notes' + (n.meeting_note_user ? ' (' + lcimPerson(n.meeting_note_user) + ')' : ''), 200) : null;
-    if (!fresh) bump('meetings', 'skipped');
-    else {
-      progress('Meeting: ' + LCIM_ROLLUP_TITLE);
-      let types = [];
-      try { const r = await lmxFetch('/cs/v1/meeting-types'); types = Array.isArray(r) ? r : r?.data || r?.meeting_types || r?.items || []; } catch (_e) { /* default type */ }
-      const t = types.find((x) => lcimNorm(x.label || x.name || x.title || x.display_name) === lcimNorm(reviews[0].meeting_type_moniker));
-      const day = reviews.map((r) => lcimDay(r.meeting_date)).find(Boolean);
-      const body = {
-        client_key: { id: dst.id }, title: LCIM_ROLLUP_TITLE, type: t ? (t.meeting_type_id || t.id) : null,
-        starts_at: day ? day + 'T15:00:00Z' : null, ends_at: day ? day + 'T16:00:00Z' : null,
-        agenda_json: lcimRollupAgenda(reviews, { inAgenda: true }),
-        owned_by: ownerId ? { id: ownerId } : null,
-        user_attendee_keys: [], contact_attendee_keys: [], external_attendees: [],
-        outlook_linking_disabled: true, // migrated meetings must not create calendar events
-      };
-      const post = (b) => lmxFetch('/cs/v2/meetings', { method: 'POST', body: b });
-      try {
-        let created;
-        try { created = await post(body); }
-        catch (error) {
-          if (/-> 403/.test(error.message) && /outlook/i.test(error.message)) { delete body.outlook_linking_disabled; created = await post(body); }
-          else if (/-> (400|422)/.test(error.message)) {
-            // Agenda refused (usually its size): keep the review list in the agenda, move every note to linked notes.
-            for (const r of reviews) for (const n of r.notes) n.linkTitle = n.linkTitle || lcimClip(lcimReviewTitle(r) + ' - Notes' + (n.meeting_note_user ? ' (' + lcimPerson(n.meeting_note_user) + ')' : ''), 200);
-            created = await post({ ...body, agenda_json: lcimRollupAgenda(reviews, { inAgenda: false }) });
-            out.warnings.push(LCIM_ROLLUP_TITLE + ' — the full agenda was refused, so every review\'s notes are linked notes instead.');
-          } else throw error;
-        }
-        meetingId = created.id || created.meeting_id;
-        await lcimRecord(key, meetingId);
-        await attempt(out.warnings, LCIM_ROLLUP_TITLE + ' complete', () => lmxFetch('/cs/v1/meetings/' + meetingId + '/completion-status', { method: 'PUT', body: { is_completed: true } }));
-        bump('meetings', 'created');
-        out.counts['business reviews in agenda'] = reviews.length;
-      } catch (error) { bump('meetings', 'failed'); out.errors.push(LCIM_ROLLUP_TITLE + ': ' + error.message); }
+  // ----- Meetings (LCI business reviews) and their notes -----
+  if (objects.meetings) {
+    let types = [];
+    const listTypes = async () => { const r = await lmxFetch('/cs/v1/meeting-types'); return Array.isArray(r) ? r : r?.data || r?.meeting_types || r?.items || []; };
+    try { types = await listTypes(); } catch (_e) { /* meetings still go in without a type */ }
+    // Create the LCI meeting types this client uses when the account doesn't have them yet.
+    for (const name of [...new Set((data.meetings || []).map((x) => x.meeting_type_moniker).filter(Boolean))]) {
+      if (types.some((x) => lcimNorm(x.label || x.name || x.title || x.display_name) === lcimNorm(name))) continue;
+      try { const t = await lmxFetch('/cs/v1/meeting-types', { method: 'POST', body: { label: name } }); types.push({ ...(t?.meeting_type || t?.data || t), label: name }); out.warnings.push('Meeting type "' + name + '" created in ScalePad CS.'); }
+      catch (e) { out.warnings.push('Meeting type "' + name + '" could not be created (' + e.message.replace(/^.*-> /, '') + '); create it in ScalePad CS.'); }
     }
-
-    if (meetingId) {
-      // Linked items are added newest review first, each named after its review.
-      const leftover = [];
-      for (const r of reviews) {
-        const rTitle = lcimReviewTitle(r);
-        for (const n of r.notes.filter((x) => x.linkTitle)) {
-          const nKey = lk('note', n.meeting_note_id);
-          if (ledger[nKey] && !fresh) { bump('meeting notes', 'skipped'); continue; }
-          try {
-            const created = await lmxFetch('/lifecycle-manager/v1/notes', { method: 'POST', body: { client_key: { id: dst.id }, title: n.linkTitle, description_json: n.doc || lcimDocText(n.meeting_note || '') } });
-            const noteId = created.id || created.note_id;
-            await lcimRecord(nKey, noteId);
-            await attempt(out.warnings, 'Link note "' + n.linkTitle + '"', () => lmxFetch('/cs/v1/meetings/' + meetingId + '/notes/' + noteId, { method: 'POST' }));
-            bump('meeting notes', 'created');
-          } catch (error) { bump('meeting notes', 'failed'); out.errors.push('Note "' + n.linkTitle + '": ' + error.message); }
-          await sleep(100);
-        }
-        for (const att of r.artifacts || []) {
-          const aKey = lk('attachment', r.meeting_id + ':' + (att.path || att.name));
-          const label = lcimAttachmentName(r, att.name);
-          if (ledger[aKey] && !fresh) { bump('attachments', 'skipped'); continue; }
-          if (!LCIM_ATTACH_TYPES.test(att.name || '')) { leftover.push([rTitle, att.name + ' (file type not accepted by ScalePad CS)']); continue; }
-          if (!att.url) { leftover.push([rTitle, att.name + ' (no download link from Lifecycle Insights)']); continue; }
-          try {
-            progress('Attachment: ' + label);
-            const res = await fetch(att.url);
-            if (!res.ok) throw new Error('download ' + res.status);
-            const blob = await res.blob();
-            if (blob.size > LCIM_ATTACH_MAX) { leftover.push([rTitle, att.name + ' (over 25 MB)']); continue; }
-            const form = new FormData();
-            form.append('file', blob, label);
-            form.append('scope', 'Occurrence');
-            const up = await lmxFetch('/cs/v1/meetings/' + meetingId + '/attachments', { method: 'POST', body: form });
-            await lcimRecord(aKey, up?.attachment?.id || 'created');
-            bump('attachments', 'created');
-          } catch (error) {
-            leftover.push([rTitle, att.name + ' (' + (/Failed to fetch/i.test(error.message) ? 'download blocked: allow Amazon S3 access when asked' : error.message.replace(/^.*-> /, '')) + ')']);
+    const typeId = (name) => { const t = types.find((x) => lcimNorm(x.label || x.name || x.title || x.display_name) === lcimNorm(name)); return t ? (t.meeting_type_id || t.id) : null; };
+    const missingTypes = new Set();
+    let users = [];
+    try { const r = await lmxFetch('/app/v1/users'); users = Array.isArray(r) ? r : r?.data || r?.users || r?.items || []; } catch (_e) { /* default owner */ }
+    const userName = (u) => lcimNorm(u.full_name || u.name || u.display_name || [u.first_name, u.last_name].filter(Boolean).join(' '));
+    const ownerFor = (am) => { const n = lcimNorm(lcimPerson(am)); const u = n && users.find((x) => userName(x) === n); return u ? (u.id || u.user_id) : ownerId; };
+    const noOwnerMatch = new Set();
+    // Version 1.15.0 briefly migrated every review into one combined meeting; flag it so it can be deleted.
+    if (ledger[lk('meetingRollup', 'all')]) out.warnings.push('This client also has a combined "LCI Transferred Meeting Notes" meeting from version 1.15.0. Individual meetings are now created per business review; delete the combined meeting in ScalePad CS if it is no longer wanted.');
+    for (const m of data.meetings || []) {
+      const key = lk('meeting', m.meeting_id);
+      let meetingId = await lcimKnown(ledger, key, (id) => '/cs/v1/meetings/' + id);
+      const freshMeeting = !meetingId;
+      const day = lcimDay(m.meeting_date);
+      const title = [lcimShortType(m.meeting_type_moniker || 'Business Review'), day, lcimPerson(m.account_manager)].filter(Boolean).join(' - ');
+      const textLen = (n) => String(n.meeting_note || '').replace(/<[^>]*>/g, '').length || String(n.doc || '').length / 3;
+      const inAgenda = (m.notes || []).filter((n) => textLen(n) <= LCIM_AGENDA_NOTE_MAX);
+      const asNotes = (m.notes || []).filter((n) => textLen(n) > LCIM_AGENDA_NOTE_MAX);
+      if (meetingId) bump('meetings', 'skipped');
+      else {
+        progress('Meeting: ' + title);
+        try {
+          const facts = [[m.contact_name && 'Client contact: ' + lcimPerson(m.contact_name), m.account_manager && 'Account manager: ' + lcimPerson(m.account_manager)].filter(Boolean).join(' | '),
+            ['LCI review score: ' + (m.display_score || '--'), m.meeting_status && 'LCI status: ' + m.meeting_status].filter(Boolean).join(' | ')].filter(Boolean);
+          if (m.account_manager && ownerFor(m.account_manager) === ownerId) noOwnerMatch.add(lcimPerson(m.account_manager));
+          const tId = typeId(m.meeting_type_moniker);
+          if (!tId && m.meeting_type_moniker) missingTypes.add(m.meeting_type_moniker);
+          const body = {
+            client_key: { id: dst.id }, title, type: tId,
+            starts_at: day ? day + 'T15:00:00Z' : null, ends_at: day ? day + 'T16:00:00Z' : null,
+            agenda_json: lcimAgenda(facts, inAgenda),
+            owned_by: ownerFor(m.account_manager) ? { id: ownerFor(m.account_manager) } : null,
+            user_attendee_keys: [], contact_attendee_keys: [], external_attendees: [],
+            outlook_linking_disabled: true, // migrated meetings must not create calendar events
+          };
+          // Only the owner may set the Outlook flag; when the owner isn't the API key's user, leave it
+          // out (the owner's own Outlook preference then applies). Remembered for the rest of the run.
+          if (out.noOutlookFlag) delete body.outlook_linking_disabled;
+          const post = (b) => lmxFetch('/cs/v2/meetings', { method: 'POST', body: b });
+          let created;
+          try { created = await post(body); }
+          catch (error) {
+            if (/-> 403/.test(error.message) && /outlook/i.test(error.message) && 'outlook_linking_disabled' in body) {
+              delete body.outlook_linking_disabled;
+              out.noOutlookFlag = true;
+              created = await post(body);
+            } else if (/-> (400|422)/.test(error.message) && body.agenda_json) {
+              created = await post({ ...body, agenda_json: null });
+              asNotes.push(...inAgenda.splice(0));
+              out.warnings.push('Meeting "' + title + '" — the agenda was refused, so its notes were added as linked notes instead.');
+            } else throw error;
           }
-        }
-        // Recommendations linked to any review are linked to the one meeting.
-        for (const pid of r.linked || []) {
-          const lKey = lk('meetingLink', 'rollup:' + pid);
-          if ((ledger[lKey] && !fresh) || !initiativeMap[pid]) continue;
-          const ok = await attempt(out.warnings, 'Link ' + LCIM_ROLLUP_TITLE + ' to an initiative', () => lmxFetch('/cs/v1/meetings/' + meetingId + '/initiatives/' + initiativeMap[pid], { method: 'POST' }));
-          if (ok !== null) { await lcimRecord(lKey, true); ledger[lKey] = true; }
+          meetingId = created.id || created.meeting_id;
+          await lcimRecord(key, meetingId);
+          for (let k = 0; k < inAgenda.length; k++) bump('notes in agenda', 'created');
+          if (/complete|done|held/i.test(m.meeting_status || '')) await attempt(out.warnings, 'Meeting "' + title + '" complete', () => lmxFetch('/cs/v1/meetings/' + meetingId + '/completion-status', { method: 'PUT', body: { is_completed: true } }));
+          if (/cancel/i.test(m.meeting_status || '')) out.warnings.push('Meeting "' + title + '" was cancelled in Lifecycle Insights; it was created as an open meeting.');
+          bump('meetings', 'created');
+        } catch (error) { bump('meetings', 'failed'); out.errors.push('Meeting "' + title + '": ' + error.message); continue; }
+        await sleep(120);
+      }
+      for (const n of asNotes) {
+        const nKey = lk('note', n.meeting_note_id);
+        if (ledger[nKey] && !freshMeeting) { bump('meeting notes', 'skipped'); continue; }
+        try {
+          const created = await lmxFetch('/lifecycle-manager/v1/notes', { method: 'POST', body: {
+            client_key: { id: dst.id }, title: lcimClip('Meeting note ' + (lcimDay(n.meeting_note_date) || '') + (n.meeting_note_user ? ' - ' + lcimPerson(n.meeting_note_user) : ''), 200),
+            description_json: n.doc || lcimDocText(n.meeting_note || ''),
+          } });
+          const noteId = created.id || created.note_id;
+          await lcimRecord(nKey, noteId);
+          await attempt(out.warnings, 'Link note to meeting "' + title + '"', () => lmxFetch('/cs/v1/meetings/' + meetingId + '/notes/' + noteId, { method: 'POST' }));
+          bump('meeting notes', 'created');
+        } catch (error) { bump('meeting notes', 'failed'); out.errors.push('Note on "' + title + '": ' + error.message); }
+        await sleep(100);
+      }
+      // LCI attachments: download each file from its signed link and upload it to the meeting.
+      const leftover = [];
+      for (const att of m.artifacts || []) {
+        const aKey = lk('attachment', m.meeting_id + ':' + (att.path || att.name));
+        if (ledger[aKey] && !freshMeeting) { bump('attachments', 'skipped'); continue; }
+        if (!LCIM_ATTACH_TYPES.test(att.name || '')) { leftover.push(att.name + ' (file type not accepted by ScalePad CS)'); continue; }
+        if (!att.url) { leftover.push(att.name + ' (no download link from Lifecycle Insights)'); continue; }
+        try {
+          progress('Attachment: ' + att.name);
+          const res = await fetch(att.url);
+          if (!res.ok) throw new Error('download ' + res.status);
+          const blob = await res.blob();
+          if (blob.size > LCIM_ATTACH_MAX) { leftover.push(att.name + ' (over 25 MB)'); continue; }
+          const form = new FormData();
+          form.append('file', blob, att.name);
+          form.append('scope', 'Occurrence');
+          const up = await lmxFetch('/cs/v1/meetings/' + meetingId + '/attachments', { method: 'POST', body: form });
+          await lcimRecord(aKey, up?.attachment?.id || 'created');
+          bump('attachments', 'created');
+        } catch (error) {
+          leftover.push(att.name + ' (' + (/Failed to fetch/i.test(error.message) ? 'download blocked: allow Amazon S3 access when asked' : error.message.replace(/^.*-> /, '')) + ')');
         }
       }
       if (leftover.length) {
         bump('attachments', 'failed');
-        const content = [{ type: 'paragraph', content: [{ type: 'text', text: 'Attachments in Lifecycle Insights that could not be copied. Download them there and attach them here.' }] }];
-        for (const rTitle of [...new Set(leftover.map(([t]) => t))]) {
-          content.push({ type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: rTitle }] },
-            { type: 'bulletList', content: leftover.filter(([t]) => t === rTitle).map(([, x]) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: lcimClip(x, 400) }] }] })) });
-        }
+        const doc = { type: 'doc', content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'Attachments on this meeting in Lifecycle Insights that could not be copied (download them there and attach them here):' }] },
+          { type: 'bulletList', content: leftover.map((t) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: lcimClip(t, 400) }] }] })) }] };
         try {
-          const created = await lmxFetch('/lifecycle-manager/v1/notes', { method: 'POST', body: { client_key: { id: dst.id }, title: 'Attachments not copied from Lifecycle Insights', description_json: JSON.stringify({ type: 'doc', content }) } });
-          await attempt(out.warnings, 'Link the attachments note', () => lmxFetch('/cs/v1/meetings/' + meetingId + '/notes/' + (created.id || created.note_id), { method: 'POST' }));
+          const created = await lmxFetch('/lifecycle-manager/v1/notes', { method: 'POST', body: { client_key: { id: dst.id }, title: lcimClip('Attachments - ' + title, 200), description_json: JSON.stringify(doc) } });
+          await attempt(out.warnings, 'Link attachments note to meeting "' + title + '"', () => lmxFetch('/cs/v1/meetings/' + meetingId + '/notes/' + (created.id || created.note_id), { method: 'POST' }));
         } catch (_e) { /* the warning below still names them */ }
-        out.warnings.push('Attachments not copied: ' + leftover.map(([t, x]) => t + ': ' + x).join('; ') + '.');
+        out.warnings.push('Meeting "' + title + '" — attachments not copied: ' + leftover.join('; ') + '.');
+      }
+      for (const pid of m.linked || []) {
+        const lKey = lk('meetingLink', m.meeting_id + ':' + pid);
+        if ((ledger[lKey] && !freshMeeting) || !initiativeMap[pid]) continue;
+        const ok = await attempt(out.warnings, 'Link meeting "' + title + '" to an initiative', () => lmxFetch('/cs/v1/meetings/' + meetingId + '/initiatives/' + initiativeMap[pid], { method: 'POST' }));
+        if (ok !== null) await lcimRecord(lKey, true);
       }
     }
+    if (noOwnerMatch.size) out.warnings.push('No ScalePad CS user named ' + [...noOwnerMatch].map((t) => '"' + t + '"').join(', ') + '; those meetings are owned by your default user.');
+    if (missingTypes.size) out.warnings.push('No ScalePad CS meeting type named ' + [...missingTypes].map((t) => '"' + t + '"').join(', ') + '; those meetings use the default type. Create the type in ScalePad CS and re-run on a cleaned client to set it.');
   }
 
   // ----- Agreements (LCI contracts) -----

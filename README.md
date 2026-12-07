@@ -48,7 +48,7 @@ The Migration Utility lives in Chrome's side panel. You sign in to the tool you 
 | **Propel Your MSP** | ScalePad CS | Questionnaires, project templates, audits, roadmaps | ✅ Available |
 | **MyITProcess** | ScalePad CS | Review templates, Alignment reviews, Strategy recommendations | ✅ Available |
 | **Strategy Overview** | ScalePad CS | Strategy templates, report assessments, IT Plan, Initiatives | ✅ Available |
-| **Lifecycle Insights** | ScalePad CS | Comparison report of what LCI's own migration brought across, and a full client migration (business reviews + notes rolled into one “LCI Transferred Meeting Notes” meeting, initiatives, agreements, asset lifecycle, assessments, Report Builder → deliverables), plus recommendation templates → initiative templates | 🧪 In progress |
+| **Lifecycle Insights** | ScalePad CS | Comparison report of what LCI's own migration brought across, and a full client migration (meetings + notes, initiatives, agreements, asset lifecycle, assessments, Report Builder → deliverables), plus recommendation templates → initiative templates | 🧪 In progress |
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
 | **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
 | **Vanta** | ControlMap | Controls, evidence and files, policies, risks, vendors | 🧪 In progress |
