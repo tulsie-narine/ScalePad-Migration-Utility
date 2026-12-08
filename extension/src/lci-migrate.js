@@ -281,6 +281,15 @@ function renderLcimPanel() {
     h('div', { class: 'type-grid' }, ...LCIM_TYPES.map(typeChip)),
     m.types.has('deliverables') ? h('label', { class: 'field' }, h('span', { class: 'small', text: 'Report Builder templates whose name contains' }), match) : '',
     h('div', { class: 'lcim-search client-search' }, search),
+    list.length ? h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin:6px 0' },
+      h('span', { class: 'muted small', text: m.selected.size + ' of ' + s.setup.mappings.length + ' selected' + (q ? ' · ' + list.length + ' match the filter' : '') }),
+      h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
+        // Select all / Clear works on the clients the filter shows.
+        const ids = list.map((x) => String(x.lci_tenant_company_id));
+        const allOn = ids.every((id) => m.selected.has(id));
+        for (const id of ids) allOn ? m.selected.delete(id) : m.selected.add(id);
+        rerenderLcir();
+      } }, list.every((x) => m.selected.has(String(x.lci_tenant_company_id))) ? 'Clear all' : (q ? 'Select all matching' : 'Select all'))) : '',
     h('div', { class: 'lcir-clients' }, ...list.map((x) => {
       const id = String(x.lci_tenant_company_id);
       const box = h('input', { type: 'checkbox', 'aria-label': 'Migrate ' + x.lci_display_name, disabled: running });
