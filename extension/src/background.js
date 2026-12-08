@@ -1546,33 +1546,224 @@ async function tenantRecord(key, dstId) {
 
 const cleanLines = (lines) => (lines || []).map(({ item_id, product_id, assigned_asset_count, ...rest }) => rest);
 
-async function tenantCopyTemplate(srcTemplateId, destTemplates) {
-  const src = (await tenantFetch('source', '/lifecycle-manager/v1/assessment-templates/' + srcTemplateId))?.assessment_template;
-  if (!src) throw new Error('Source assessment template not found.');
-  const norm = (s) => String(s || '').trim().toLowerCase();
-  const match = destTemplates.find((t) => norm(t.title) === norm(src.title));
-  if (match) return match.assessment_template_id || match.id;
-  const payload = { assessment_template: {
+// ---------- Tenant migration: assessment templates ----------
+// Templates are matched by title. Question tags are carried by tag name (source tag id ->
+// destination tag id), and every response keeps its default comments and follow-up text.
+
+const tplNorm = (s) => String(s || '').trim().toLowerCase();
+const TPL_CRITERION_TEXT = { Satisfactory: 'Satisfactory', NeedsAttention: 'Needs attention', AtRisk: 'At risk', NotApplicable: 'Not applicable' };
+
+/** One source criterion as a write payload; `id` is the destination criterion to update, or null to add. */
+function tplCriterion(cr, id) {
+  const label = cr.label_enum || cr.label_key;
+  // The API rejects empty descriptions (422), so blank criteria get their rating label.
+  const out = { assessment_template_criterion_id: id || null, label_enum: label,
+    description: String(cr.description || '').trim() || TPL_CRITERION_TEXT[label] || label || 'No description' };
+  if (cr.default_public_comment != null) out.default_public_comment = cr.default_public_comment;
+  if (cr.default_internal_comment != null) out.default_internal_comment = cr.default_internal_comment;
+  if (cr.follow_up_template != null) out.follow_up_template = cr.follow_up_template;
+  return out;
+}
+
+function tplQuestion(q, id, criteria, mapTag) {
+  return {
+    assessment_template_question_id: id || null,
+    title: q.title, description: String(q.description || '').trim() || q.title, remediation_tips: q.remediation_tips || null,
+    scoring_instructions: q.scoring_instructions || null, criterion_label_type_enum: q.criterion_label_type_enum || 'MultiResponse',
+    weight_in_percentage: q.weight_in_percentage ?? null,
+    tag_ids: [...new Set((q.tags || []).map((g) => mapTag(g.tag_id)).filter(Boolean))],
+    criteria,
+  };
+}
+
+function tplCategory(c, id, questions) {
+  return {
+    assessment_template_category_id: id || null,
+    title: c.title, description: c.description || null,
+    is_question_weight_evenly_distributed: !!c.is_question_weight_evenly_distributed,
+    weight_in_percentage: c.weight_in_percentage ?? null,
+    questions,
+  };
+}
+
+/** Payload that creates a copy of `src` in the destination. */
+function tplCreatePayload(src, mapTag) {
+  return { assessment_template: {
     title: src.title, description: String(src.description || '').trim() || src.title,
     is_category_weight_evenly_distributed: !!src.is_category_weight_evenly_distributed,
-    categories: (src.categories || []).map((c) => ({
-      title: c.title, description: c.description || null,
-      is_question_weight_evenly_distributed: !!c.is_question_weight_evenly_distributed,
-      weight_in_percentage: c.weight_in_percentage ?? null,
-      questions: (c.questions || []).map((q) => ({
-        title: q.title, description: String(q.description || '').trim() || q.title, remediation_tips: q.remediation_tips || null,
-        scoring_instructions: q.scoring_instructions || null, criterion_label_type_enum: q.criterion_label_type_enum || 'MultiResponse',
-        weight_in_percentage: q.weight_in_percentage ?? null, tag_ids: [],
-        // The API rejects empty descriptions (422), so blank criteria get their rating label.
-        criteria: (q.criteria || []).map((cr) => {
-          const label = cr.label_enum || cr.label_key;
-          const text = { Satisfactory: 'Satisfactory', NeedsAttention: 'Needs attention', AtRisk: 'At risk', NotApplicable: 'Not applicable' }[label] || label || 'No description';
-          return { label_enum: label, description: String(cr.description || '').trim() || text };
-        }),
-      })),
-    })),
+    categories: (src.categories || []).map((c) => tplCategory(c, null,
+      (c.questions || []).map((q) => tplQuestion(q, null, (q.criteria || []).map((cr) => tplCriterion(cr, null)), mapTag)))),
   } };
-  const created = await tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates', { method: 'POST', body: payload });
+}
+
+/**
+ * Payload that brings an existing destination template in line with `src`. The PUT is an id-keyed
+ * upsert, so categories, questions and responses are matched to the destination's by title (and
+ * response label) and sent with their ids: answers already given on the destination stay attached.
+ * Anything only the destination has is echoed back unchanged and listed in `kept`, never deleted.
+ */
+function tplUpdatePayload(src, dest, mapTag) {
+  const kept = [];
+  const take = (pool, test) => { const i = pool.findIndex(test); return i < 0 ? null : pool.splice(i, 1)[0]; };
+  const destCats = [...(dest.categories || [])];
+  const categories = (src.categories || []).map((c) => {
+    const dc = take(destCats, (x) => tplNorm(x.title) === tplNorm(c.title));
+    const destQs = [...(dc?.questions || [])];
+    const questions = (c.questions || []).map((q) => {
+      const dq = take(destQs, (x) => tplNorm(x.title) === tplNorm(q.title));
+      const destCr = [...(dq?.criteria || [])];
+      const criteria = (q.criteria || []).map((cr) => {
+        const label = cr.label_enum || cr.label_key;
+        const dcr = take(destCr, (x) => x.label_enum === label && tplNorm(x.description) === tplNorm(cr.description))
+          || take(destCr, (x) => x.label_enum === label);
+        return tplCriterion(cr, dcr?.assessment_template_criterion_id);
+      });
+      // Responses only the destination has may already hold answers: keep them.
+      for (const x of destCr) { criteria.push(echoCriterion(x)); kept.push('Response "' + (x.description || x.label_enum) + '" on "' + q.title + '"'); }
+      return { ...tplQuestion(q, dq?.assessment_template_question_id, criteria, mapTag), scope: dq?.scope ?? null };
+    });
+    for (const x of destQs) { questions.push(tplEcho(x)); kept.push('Question "' + x.title + '"'); }
+    return { ...tplCategory(c, dc?.assessment_template_category_id, questions), scope: dc?.scope ?? null };
+  });
+  for (const x of destCats) { categories.push({ ...tplCategory(x, x.assessment_template_category_id, (x.questions || []).map(tplEcho)), scope: x.scope ?? null }); kept.push('Category "' + x.title + '"'); }
+  return { kept, payload: { assessment_template: {
+    title: dest.title, description: String(src.description || '').trim() || dest.description || src.title,
+    is_category_weight_evenly_distributed: !!src.is_category_weight_evenly_distributed,
+    categories,
+  } } };
+}
+
+/** A destination question sent back as it is. */
+function tplEcho(q) {
+  return {
+    assessment_template_question_id: q.assessment_template_question_id,
+    title: q.title, description: q.description, remediation_tips: q.remediation_tips ?? null,
+    scoring_instructions: q.scoring_instructions ?? null, criterion_label_type_enum: q.criterion_label_type_enum || null,
+    weight_in_percentage: q.weight_in_percentage ?? null,
+    tag_ids: (q.tags || []).map((g) => g.tag_id).filter(Boolean),
+    criteria: (q.criteria || []).map(echoCriterion),
+    scope: q.scope ?? null,
+  };
+}
+
+/** Templates are owned (copyable) unless ScalePad ships them. */
+const tplOwn = (t) => (t.scope || 'Account') !== 'Application';
+
+async function tenantTemplateList() {
+  const [src, dst] = await Promise.all([tenantList('source', '/lifecycle-manager/v1/assessment-templates'), tenantList('dest', '/lifecycle-manager/v1/assessment-templates')]);
+  const byTitle = new Map(dst.map((d) => [tplNorm(d.title), d.assessment_template_id || d.id]));
+  return src.filter((t) => !t.is_deleted && !t.assessment_template_is_deleted).map((t) => ({
+    id: t.assessment_template_id || t.id, title: t.title || '(untitled)', builtIn: !tplOwn(t),
+    destId: byTitle.get(tplNorm(t.title)) || null,
+  })).sort((a, b) => a.title.localeCompare(b.title));
+}
+
+/**
+ * Source tag id -> destination tag id, by tag name, for the tags in `usedIds`. A destination tag
+ * that is missing is created in the Assessment domain; one that exists but isn't usable on
+ * assessments gets that domain added (POST /app/v1/tags adds a domain to a same-named tag).
+ */
+async function tenantTagMap(usedIds) {
+  const [s, d] = await Promise.all([tenantList('source', '/app/v1/tags'), tenantList('dest', '/app/v1/tags')]);
+  const byName = new Map(d.map((t) => [tplNorm(t.name), t]));
+  const map = {}; const warnings = []; let made = 0;
+  for (const t of s.filter((x) => usedIds.has(x.tag_id))) {
+    let hit = byName.get(tplNorm(t.name));
+    if (!hit || !(hit.domains || []).includes('Assessment')) {
+      try {
+        const r = await tenantFetch('dest', '/app/v1/tags', { method: 'POST', body: { tag: { name: t.name, color: hit?.color || t.color || 'Primary500', domain: 'Assessment' } } });
+        if (!hit) made++;
+        hit = { ...(hit || {}), tag_id: hit?.tag_id || r?.tag_id, name: t.name, domains: [...(hit?.domains || []), 'Assessment'] };
+        byName.set(tplNorm(t.name), hit);
+      } catch (error) { warnings.push('Tag "' + t.name + '" could not be set up for assessments: ' + error.message); }
+    }
+    if (hit?.tag_id) map[t.tag_id] = hit.tag_id;
+  }
+  return { map, warnings, made };
+}
+
+const tplUsedTags = (src) => new Set((src.categories || []).flatMap((c) => (c.questions || []).flatMap((q) => (q.tags || []).map((g) => g.tag_id))));
+
+/**
+ * Read the destination template back and set each question's tags with the dedicated tag
+ * endpoint wherever they differ from the source. Questions are paired by category and title.
+ */
+async function tplApplyTags(src, destId, mapTag, warnings) {
+  const dest = (await tenantFetch('dest', '/cs/v1/assessment-templates/' + destId))?.assessment_template;
+  if (!dest) return 0;
+  const take = (pool, test) => { const i = pool.findIndex(test); return i < 0 ? null : pool.splice(i, 1)[0]; };
+  const destCats = [...(dest.categories || [])];
+  let fixed = 0;
+  for (const c of src.categories || []) {
+    const dc = take(destCats, (x) => tplNorm(x.title) === tplNorm(c.title));
+    const destQs = [...(dc?.questions || [])];
+    for (const q of c.questions || []) {
+      const dq = take(destQs, (x) => tplNorm(x.title) === tplNorm(q.title));
+      if (!dq) continue;
+      const want = [...new Set((q.tags || []).map((g) => mapTag(g.tag_id)).filter(Boolean))].sort();
+      const have = (dq.tags || []).map((g) => g.tag_id).filter(Boolean).sort();
+      if (want.join() === have.join()) continue;
+      try {
+        await tenantFetch('dest', '/cs/v1/assessments/templates/questions/' + encodeURIComponent(dq.assessment_template_question_id) + '/tags', { method: 'PUT', body: { assessment_tag_ids: want } });
+        fixed++;
+      } catch (error) { warnings.push('Tags on "' + q.title + '": ' + error.message); }
+    }
+  }
+  return fixed;
+}
+
+/** Write a template, and if tags are what the API refuses, write it again without them. */
+async function tplWrite(write, payload, warnings) {
+  try { return await write(payload); }
+  catch (error) {
+    const hasTags = payload.assessment_template.categories.some((c) => c.questions.some((q) => q.tag_ids?.length));
+    if (!/-> (400|422)/.test(error.message) || !hasTags) throw error;
+    for (const c of payload.assessment_template.categories) for (const q of c.questions) q.tag_ids = [];
+    const out = await write(payload);
+    warnings.push('ScalePad refused the question tags (' + error.message.replace(/^.*-> /, 'HTTP ') + '); copied without tags.');
+    return out;
+  }
+}
+
+/**
+ * Copy one source assessment template into the destination. mode 'skip' leaves a same-titled
+ * destination template alone; 'update' brings it in line with the source (see tplUpdatePayload).
+ */
+async function tenantCopyTemplateTo({ templateId, mode = 'skip' }) {
+  const src = (await tenantFetch('source', '/lifecycle-manager/v1/assessment-templates/' + templateId))?.assessment_template;
+  if (!src) throw new Error('Source assessment template not found.');
+  if (!tplOwn(src)) throw new Error('Built-in ScalePad template: it already exists in every account.');
+  const dstList = await tenantList('dest', '/lifecycle-manager/v1/assessment-templates');
+  const match = dstList.find((t) => tplNorm(t.title) === tplNorm(src.title) && !t.is_deleted);
+  const matchId = match && (match.assessment_template_id || match.id);
+  const warnings = [];
+  if (matchId && mode !== 'update') return { action: 'skipped', templateId: matchId, warnings };
+  const tags = await tenantTagMap(tplUsedTags(src));
+  warnings.push(...tags.warnings);
+  const mapTag = (id) => tags.map[id] || null;
+  const questions = (src.categories || []).reduce((n, c) => n + (c.questions || []).length, 0);
+  const tagged = (src.categories || []).reduce((n, c) => n + (c.questions || []).filter((q) => (q.tags || []).length).length, 0);
+  if (!matchId) {
+    const created = await tplWrite((b) => tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates', { method: 'POST', body: b }), tplCreatePayload(src, mapTag), warnings);
+    if (tagged) await tplApplyTags(src, created.assessment_template_id, mapTag, warnings);
+    return { action: 'created', templateId: created.assessment_template_id, questions, tagged, tagsCreated: tags.made, warnings };
+  }
+  const dest = (await tenantFetch('dest', '/cs/v1/assessment-templates/' + matchId))?.assessment_template;
+  if (!dest) throw new Error('The destination template "' + src.title + '" could not be read.');
+  const { payload, kept } = tplUpdatePayload(src, dest, mapTag);
+  await tplWrite((b) => tenantFetch('dest', '/cs/v1/assessment-templates/' + matchId, { method: 'PUT', body: b }), payload, warnings);
+  await tplApplyTags(src, matchId, mapTag, warnings);
+  return { action: 'updated', templateId: matchId, questions, tagged, tagsCreated: tags.made, kept, backup: dest, warnings };
+}
+
+/** Used by client migration: reuse a same-titled destination template, else create a copy (tags included). */
+async function tenantCopyTemplate(srcTemplateId, destTemplates, mapTag = () => null) {
+  const src = (await tenantFetch('source', '/lifecycle-manager/v1/assessment-templates/' + srcTemplateId))?.assessment_template;
+  if (!src) throw new Error('Source assessment template not found.');
+  const match = destTemplates.find((t) => tplNorm(t.title) === tplNorm(src.title));
+  if (match) return match.assessment_template_id || match.id;
+  const created = await tplWrite((b) => tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates', { method: 'POST', body: b }), tplCreatePayload(src, mapTag), []);
+  if (tplUsedTags(src).size) await tplApplyTags(src, created.assessment_template_id, mapTag, []).catch(() => 0);
   destTemplates.push({ title: src.title, assessment_template_id: created.assessment_template_id });
   return created.assessment_template_id;
 }
@@ -1897,7 +2088,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
         const evaluatorId = resolveUser(detail.evaluate_user_id || detail.evaluate_user?.id || a.evaluate_user_id || null,
           detail.evaluate_user?.email || detail.evaluate_user?.contact_info?.email || null, "Evaluator", a.title);
         if (!evaluatorId) throw new Error('Choose a destination evaluating user.');
-        const templateId = await tenantCopyTemplate(detail.assessment_template_id, destTemplates);
+        const templateId = await tenantCopyTemplate(detail.assessment_template_id, destTemplates, (id) => mapId('tags', id));
         const created = await tenantFetch('dest', '/lifecycle-manager/v1/assessments', { method: 'POST', body: {
           client_key: { id: dst.id }, title: a.title, assessment_template_id: templateId,
           evaluate_user_id: evaluatorId, evaluate_at: a.evaluated_at || a.completed_at || new Date().toISOString(),
@@ -2317,6 +2508,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await tenantUserMatch() });
         case 'TENANT_ACCOUNT_SETUP':
           return sendResponse({ ok: true, data: await tenantAccountSetup(message.payload || {}) });
+        case 'TENANT_TEMPLATE_LIST':
+          return sendResponse({ ok: true, data: await tenantTemplateList() });
+        case 'TENANT_TEMPLATE_COPY':
+          return sendResponse({ ok: true, data: await tenantCopyTemplateTo(message.payload || {}) });
         case 'TENANT_MIGRATE_CLIENT':
           return sendResponse({ ok: true, data: await tenantMigrateClient(message.payload) });
         case 'CLEANUP_LIST_ACCOUNT_ITEMS':

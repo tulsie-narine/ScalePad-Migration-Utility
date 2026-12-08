@@ -343,14 +343,15 @@ Copies a ScalePad CS tenant's setup and client data into another tenant. If the 
 
 | Copied | What comes with it |
 |---|---|
-| **Account setup** (once per run) | Tags, custom initiative statuses and labels, goal outcomes, meeting types, and your own meeting, task, initiative, goal, roadmap, agreement and deliverable templates. Assessment templates come across as needed with assessments. Anything that already exists with the same name is reused. |
+| **Account setup** (once per run) | Tags, custom initiative statuses and labels, goal outcomes, meeting types, and your own meeting, task, initiative, goal, roadmap, agreement and deliverable templates. Anything that already exists with the same name is reused. |
+| **Assessment templates** (on their own) | Pick templates from a list and copy them without any client data: categories, questions, responses (with default comments), weights, remediation tips and **question tags**, matched by tag name (missing tags are created). A template the destination already has (same title) is skipped, or, if you choose **Update**, brought in line with the source in place: answers on existing assessments stay attached, nothing only the destination has is deleted, and a backup of the old version is offered for download. Templates a client's assessment uses also come across automatically during client migration. |
 | **Client data** | Initiatives (budget, schedule, status, owner), goals, notes, assessments, meetings (attendees, completion), tasks (assignees, completion, pin), manual agreements and their line items, deliverables rebuilt from their template, client tags |
 | **Links** | Goal → initiative; meeting → initiative, goal and note; task → initiative, goal and meeting; initiative tags, external links, files and linked assessment findings |
 
 Not copied: clients, contacts, users, hardware, PSA-synced agreements, tickets and quotes. These come from each tenant's own integrations, and the utility matches against them instead. Also left behind: deliverables with no matching template, devices on agreements, and meeting contacts the destination doesn't have. Assessment comments are trimmed to 1,000 characters.
 
 1. Paste the **source tenant's API key** and click **Connect Source**. It's kept only for this browser session.
-2. Choose the account setup, the client data and the default assigned user.
+2. Choose the account setup, the client data and the default assigned user. To copy only assessment templates (for example, to keep one tenant's templates in step with another's), use the **Assessment templates** card and skip client migration.
 3. Check the user matching. Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it); the **default assigned user** covers anyone without a match.
 4. Pair each source client with its destination client and click **Migrate**. There's no dry run, so start with one client.
 

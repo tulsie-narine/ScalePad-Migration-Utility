@@ -1762,6 +1762,7 @@ function renderTenantSetup() {
       h('h2', { class: 'card-title', text: 'Account setup' }),
       h('p', { class: 'field-help', text: 'Copied once per run. Items that already exist in the destination with the same name are reused, never duplicated. Built-in ScalePad templates are matched, not copied.' }),
       tenantChips(TENANT_ACCOUNT, t.account)),
+    t.status.sameTenant ? '' : renderTenantTemplates(),
     h('section', { class: 'card' },
       h('h2', { class: 'card-title', text: 'Client data to copy' }),
       tenantChips(TENANT_OBJECTS, t.objects),
@@ -1776,6 +1777,122 @@ function renderTenantSetup() {
     h('div', { class: 'client-list' }, ...rows.slice(0, t.limit).map(renderTenantRow)),
     rows.length > t.limit ? h('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => { t.limit += 40; rerenderTenant(); } }, 'Show more') : '',
     h('button', { class: 'link-btn', type: 'button', style: 'margin-top:8px', onclick: async () => { await send({ type: 'TENANT_SET_SOURCE_KEY', apiKey: '' }); state.tenant = null; rerenderTenant(); } }, 'Disconnect source tenant'));
+}
+
+// ----- Tenant migration: assessment templates (account-wide, matched by title) -----
+function tenantTplState() {
+  const t = tenantState();
+  if (!t.tpl) t.tpl = { list: null, loading: false, error: null, selected: new Set(), mode: 'skip', results: {}, running: false };
+  return t.tpl;
+}
+
+async function loadTenantTemplates() {
+  const tp = tenantTplState();
+  tp.loading = true; tp.error = null;
+  rerenderTenant();
+  const res = await send({ type: 'TENANT_TEMPLATE_LIST' });
+  tp.loading = false;
+  if (res.ok) tp.list = res.data; else tp.error = res.error;
+  rerenderTenant();
+}
+
+const tenantTplSelectable = (x, tp) => !x.builtIn && tp.results[x.id]?.status !== 'running' && !(x.destId && tp.mode === 'skip');
+
+async function copyTenantTemplates() {
+  const tp = tenantTplState();
+  const items = tp.list.filter((x) => tp.selected.has(x.id) && tenantTplSelectable(x, tp));
+  if (!items.length) return;
+  const updates = items.filter((x) => x.destId).length;
+  if (updates && !confirm('Update ' + updates + ' template' + (updates === 1 ? '' : 's') + ' that already exist in the destination?\n\n'
+    + 'Matching categories, questions and responses are updated in place, so answers on existing assessments stay attached. '
+    + 'Anything only the destination has is kept. A backup of each template is offered for download afterwards.')) return;
+  tp.running = true;
+  for (const x of items) {
+    tp.results[x.id] = { status: 'running' };
+    rerenderTenant();
+    const res = await send({ type: 'TENANT_TEMPLATE_COPY', payload: { templateId: x.id, mode: tp.mode } });
+    if (!res.ok) tp.results[x.id] = { status: 'failed', error: res.error };
+    else {
+      tp.results[x.id] = { status: res.data.action, ...res.data };
+      if (res.data.templateId) x.destId = res.data.templateId;
+      tp.selected.delete(x.id);
+    }
+  }
+  tp.running = false;
+  rerenderTenant();
+}
+
+function downloadTenantTemplateBackups() {
+  const tp = tenantTplState();
+  const backups = Object.values(tp.results).filter((r) => r.backup).map((r) => r.backup);
+  if (!backups.length) return;
+  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(backups, null, 2)], { type: 'application/json' })),
+    download: 'destination-assessment-templates-before-update-' + new Date().toISOString().slice(0, 10) + '.json' });
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+function renderTenantTemplates() {
+  const tp = tenantTplState();
+  const head = h('div', { class: 'review-toolbar', style: 'margin-top:0' },
+    h('h2', { class: 'card-title', text: 'Assessment templates' }),
+    tp.list ? h('button', { class: 'link-btn', type: 'button', disabled: tp.loading || tp.running, onclick: loadTenantTemplates }, tp.loading ? 'Loading…' : 'Reload') : '');
+  const intro = h('p', { class: 'field-help', text: 'Copy templates from the source tenant on their own, with question tags (matched by tag name; missing tags are created). Templates are matched by title.' });
+  if (!tp.list) {
+    return h('section', { class: 'card' }, head, intro,
+      tp.error ? h('div', { class: 'callout callout-warn', style: 'margin-bottom:10px' }, icon('alert'), h('div', { text: tp.error })) : '',
+      h('button', { class: 'btn btn-secondary btn-block', type: 'button', disabled: tp.loading, onclick: loadTenantTemplates },
+        icon('scan'), tp.loading ? 'Reading templates from both tenants…' : 'Load assessment templates'));
+  }
+  const modeSel = h('select', { class: 'input', 'aria-label': 'When the destination already has a template with the same title', disabled: tp.running },
+    h('option', { value: 'skip', text: 'Skip templates the destination already has' }),
+    h('option', { value: 'update', text: 'Update them to match the source' }));
+  modeSel.value = tp.mode;
+  modeSel.addEventListener('change', () => { tp.mode = modeSel.value; rerenderTenant(); });
+  const selectable = tp.list.filter((x) => tenantTplSelectable(x, tp));
+  const allOn = selectable.length && selectable.every((x) => tp.selected.has(x.id));
+  const picked = selectable.filter((x) => tp.selected.has(x.id)).length;
+  const backups = Object.values(tp.results).filter((r) => r.backup).length;
+  const row = (x) => {
+    const r = tp.results[x.id];
+    const locked = !tenantTplSelectable(x, tp) || tp.running;
+    const box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + x.title, disabled: locked });
+    box.checked = tp.selected.has(x.id) && !locked;
+    box.addEventListener('change', () => { box.checked ? tp.selected.add(x.id) : tp.selected.delete(x.id); rerenderTenant(); });
+    let chip;
+    if (r?.status === 'running') chip = h('span', { class: 'chip chip-info', text: 'Copying…' });
+    else if (r?.status === 'created') chip = h('span', { class: 'chip chip-success', text: 'Created' });
+    else if (r?.status === 'updated') chip = h('span', { class: 'chip chip-success', text: 'Updated' });
+    else if (r?.status === 'skipped') chip = h('span', { class: 'chip chip-neutral', text: 'Skipped' });
+    else if (r?.status === 'failed') chip = h('span', { class: 'chip chip-danger', title: r.error, text: 'Failed' });
+    else if (x.builtIn) chip = h('span', { class: 'chip chip-neutral', title: 'Built-in ScalePad template: every account has it.', text: 'Built-in' });
+    else if (x.destId) chip = h('span', { class: 'chip chip-neutral', title: 'The destination has a template with this title.', text: 'In destination' });
+    else chip = h('span', { class: 'chip chip-info', text: 'New' });
+    const notes = [];
+    if (r?.questions != null) notes.push(r.questions + ' questions, ' + r.tagged + ' tagged' + (r.tagsCreated ? ', ' + r.tagsCreated + ' new tag' + (r.tagsCreated === 1 ? '' : 's') : ''));
+    if (r?.kept?.length) notes.push('Kept ' + r.kept.length + ' item' + (r.kept.length === 1 ? '' : 's') + ' only the destination has');
+    return h('div', { class: 'review-item q-item' + (box.checked ? ' is-selected' : '') },
+      h('div', { class: 'review-top' }, box,
+        h('span', { class: 'review-main' }, h('strong', { text: x.title }),
+          notes.length ? h('small', { text: notes.join(' · '), title: (r.kept || []).join('\n') }) : '',
+          r?.status === 'failed' ? h('small', { class: 'muted', text: 'Failed: ' + r.error }) : '',
+          ...(r?.warnings || []).map((w) => h('small', { class: 'muted', text: w }))),
+        h('span', { class: 'row-end' }, chip)));
+  };
+  return h('section', { class: 'card' }, head, intro,
+    tp.error ? h('div', { class: 'callout callout-warn', style: 'margin-bottom:10px' }, icon('alert'), h('div', { text: tp.error })) : '',
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Already in the destination' }), modeSel,
+      tp.mode === 'update' ? h('span', { class: 'field-help', text: 'Categories, questions and responses are matched by title and updated in place, so answers on existing assessments stay attached. Anything only the destination has is kept, not deleted.' }) : ''),
+    !tp.list.length ? h('p', { class: 'muted small', text: 'The source tenant has no assessment templates.' }) : '',
+    h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin:6px 0' },
+      h('span', { class: 'muted small', text: picked + ' selected of ' + tp.list.length }),
+      selectable.length ? h('button', { class: 'link-btn', type: 'button', disabled: tp.running,
+        onclick: () => { for (const x of selectable) allOn ? tp.selected.delete(x.id) : tp.selected.add(x.id); rerenderTenant(); } }, allOn ? 'Clear all' : 'Select all') : ''),
+    h('div', { class: 'q-list' }, ...tp.list.map(row)),
+    h('div', { class: 'picker-actions', style: 'margin-top:10px' },
+      h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: tp.running || !picked, onclick: copyTenantTemplates },
+        icon('swap'), tp.running ? 'Copying…' : 'Copy ' + picked + ' template' + (picked === 1 ? '' : 's'))),
+    backups ? h('button', { class: 'link-btn', type: 'button', style: 'margin-top:8px', onclick: downloadTenantTemplateBackups },
+      'Download the ' + backups + ' destination template' + (backups === 1 ? '' : 's') + ' as they were before the update') : '');
 }
 
 function tenantChips(defs, set) {

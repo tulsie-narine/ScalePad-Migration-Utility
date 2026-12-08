@@ -314,6 +314,10 @@ const GUIDES = {
         body: "Pick the account setup (copied once per run), the client data types and the default assigned user."
       },
       {
+        t: "Assessment templates (optional)",
+        body: "Click Load assessment templates, tick the ones to copy and click Copy. Question tags come across by name. For templates the destination already has, choose Skip or Update: Update changes them in place so existing assessments keep their answers, and offers a backup of the old version."
+      },
+      {
         t: "Check the user matching",
         body: "Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it). The default assigned user covers anyone without a match."
       },
