@@ -1553,6 +1553,46 @@ const cleanLines = (lines) => (lines || []).map(({ item_id, product_id, assigned
 const tplNorm = (s) => String(s || '').trim().toLowerCase();
 const TPL_CRITERION_TEXT = { Satisfactory: 'Satisfactory', NeedsAttention: 'Needs attention', AtRisk: 'At risk', NotApplicable: 'Not applicable' };
 
+// Each response type accepts a closed set of response labels (GET /cs/v1/assessments/criteria/labels).
+// A question whose responses don't fit its type is answered with a bare HTTP 500, not a 422.
+const TPL_LABEL_TYPES = {
+  MultiResponse: ['Satisfactory', 'NeedsAttention', 'AtRisk', 'AcceptableRisk', 'Unknown', 'NotApplicable'],
+  YesNo: ['Yes', 'No'],
+  Partial: ['PartialYes', 'Partial', 'PartialNo'],
+};
+const TPL_LABEL_SWAP = { Partial: { Yes: 'PartialYes', No: 'PartialNo' }, YesNo: { PartialYes: 'Yes', PartialNo: 'No' } };
+const TPL_TYPE_NAMES = { MultiResponse: 'Multi Response', YesNo: 'Yes/No', Partial: 'Yes/No/Partial' };
+
+/** Make every question's responses fit its response type, so the write doesn't fail with a blank 500. */
+function tplFixLabels(payload, warnings) {
+  for (const c of payload.assessment_template.categories) {
+    for (const q of c.questions) {
+      const fits = (t) => q.criteria.every((cr) => TPL_LABEL_TYPES[t].includes(cr.label_enum));
+      let type = TPL_LABEL_TYPES[q.criterion_label_type_enum] ? q.criterion_label_type_enum : null;
+      if (type && fits(type)) continue;
+      // Yes/No written the other type's way (Yes ↔ PartialYes): rename to the declared type's labels.
+      const swap = type && TPL_LABEL_SWAP[type];
+      if (swap && q.criteria.every((cr) => TPL_LABEL_TYPES[type].includes(cr.label_enum) || swap[cr.label_enum])) {
+        for (const cr of q.criteria) cr.label_enum = swap[cr.label_enum] || cr.label_enum;
+        continue;
+      }
+      const other = Object.keys(TPL_LABEL_TYPES).find(fits);
+      if (other) {
+        warnings.push('"' + q.title + '": its responses are ' + TPL_TYPE_NAMES[other] + ' ones, so the question was copied as ' + TPL_TYPE_NAMES[other] + (type ? ' (it said ' + TPL_TYPE_NAMES[type] + ')' : '') + '.');
+        q.criterion_label_type_enum = other; continue;
+      }
+      // Mixed responses: keep the ones that fit the type most of them belong to.
+      type = Object.keys(TPL_LABEL_TYPES).map((t) => [t, q.criteria.filter((cr) => TPL_LABEL_TYPES[t].includes(cr.label_enum)).length])
+        .sort((a, b) => b[1] - a[1] || (a[0] === q.criterion_label_type_enum ? -1 : 1))[0][0];
+      const dropped = q.criteria.filter((cr) => !TPL_LABEL_TYPES[type].includes(cr.label_enum));
+      q.criteria = q.criteria.filter((cr) => TPL_LABEL_TYPES[type].includes(cr.label_enum));
+      q.criterion_label_type_enum = type;
+      warnings.push('"' + q.title + '": responses ' + dropped.map((cr) => cr.label_enum).join(', ') + ' don’t belong to ' + TPL_TYPE_NAMES[type] + ', so they were left out.');
+    }
+  }
+  return payload;
+}
+
 /** One source criterion as a write payload; `id` is the destination criterion to update, or null to add. */
 function tplCriterion(cr, id) {
   const label = cr.label_enum || cr.label_key;
@@ -1561,8 +1601,54 @@ function tplCriterion(cr, id) {
     description: String(cr.description || '').trim() || TPL_CRITERION_TEXT[label] || label || 'No description' };
   if (cr.default_public_comment != null) out.default_public_comment = cr.default_public_comment;
   if (cr.default_internal_comment != null) out.default_internal_comment = cr.default_internal_comment;
-  if (cr.follow_up_template != null) out.follow_up_template = cr.follow_up_template;
+  // follow_up_template refers to the source tenant's records, which don't exist in the destination.
   return out;
+}
+
+/** Responses on a source template that carry a follow-up (left behind: it points at the source tenant). */
+function tplFollowUps(src) {
+  let n = 0;
+  for (const c of src.categories || []) for (const q of c.questions || []) for (const cr of q.criteria || []) if (cr.follow_up_template != null) n++;
+  return n;
+}
+
+/**
+ * Create a template in the destination. If ScalePad answers with a blank 500, find the questions it
+ * rejects (each check is a temporary template, deleted straight away), then create the template
+ * without them and name them in the warnings.
+ */
+async function tplCreateSafe(payload, warnings) {
+  tplFixLabels(payload, warnings);
+  const post = (b) => tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates', { method: 'POST', body: b });
+  try { return await tplWrite(post, payload, warnings); }
+  catch (error) {
+    if (!/-> 5\d\d/.test(error.message)) throw error;
+    const t = payload.assessment_template;
+    const probe = async (categories) => {
+      const body = { assessment_template: { ...t, title: t.title + ' (checking, safe to delete)', categories } };
+      try {
+        const made = await post(body);
+        const id = made?.assessment_template_id || made?.assessment_template?.assessment_template_id;
+        if (id) await tenantFetch('dest', '/cs/v1/assessment-templates/' + id, { method: 'DELETE' })
+          .catch(() => warnings.push('A temporary template "' + body.assessment_template.title + '" could not be deleted; delete it in ScalePad CS.'));
+        return true;
+      } catch (e) { if (/-> 5\d\d/.test(e.message)) return false; throw e; }
+    };
+    const rejected = [];
+    for (const c of t.categories) {
+      if (await probe([c])) continue;
+      for (const q of c.questions) if (!(await probe([{ ...c, questions: [q] }]))) rejected.push({ c, q });
+    }
+    if (!rejected.length) throw new Error(error.message + ' — ScalePad gave no details, and every category copies on its own. Try again, or copy the template in two halves.');
+    const skip = new Set(rejected.map((r) => r.q));
+    for (const c of t.categories) c.questions = c.questions.filter((q) => !skip.has(q));
+    const created = await tplWrite(post, payload, warnings);
+    for (const { c, q } of rejected) {
+      warnings.push('Question "' + q.title + '" in "' + c.title + '" was refused by ScalePad (HTTP 500, no details) and wasn’t copied. Its response type is '
+        + (TPL_TYPE_NAMES[q.criterion_label_type_enum] || q.criterion_label_type_enum || 'unset') + ' with responses ' + q.criteria.map((cr) => cr.label_enum).join(', ') + '. Add it by hand in ScalePad CS.');
+    }
+    return created;
+  }
 }
 
 function tplQuestion(q, id, criteria, mapTag) {
@@ -1743,14 +1829,17 @@ async function tenantCopyTemplateTo({ templateId, mode = 'skip' }) {
   const mapTag = (id) => tags.map[id] || null;
   const questions = (src.categories || []).reduce((n, c) => n + (c.questions || []).length, 0);
   const tagged = (src.categories || []).reduce((n, c) => n + (c.questions || []).filter((q) => (q.tags || []).length).length, 0);
+  const followUps = tplFollowUps(src);
+  if (followUps) warnings.push(followUps + ' response follow-up' + (followUps === 1 ? '' : 's') + ' weren’t copied: they point at records in the source tenant.');
   if (!matchId) {
-    const created = await tplWrite((b) => tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates', { method: 'POST', body: b }), tplCreatePayload(src, mapTag), warnings);
+    const created = await tplCreateSafe(tplCreatePayload(src, mapTag), warnings);
     if (tagged) await tplApplyTags(src, created.assessment_template_id, mapTag, warnings);
     return { action: 'created', templateId: created.assessment_template_id, questions, tagged, tagsCreated: tags.made, warnings };
   }
   const dest = (await tenantFetch('dest', '/cs/v1/assessment-templates/' + matchId))?.assessment_template;
   if (!dest) throw new Error('The destination template "' + src.title + '" could not be read.');
   const { payload, kept } = tplUpdatePayload(src, dest, mapTag);
+  tplFixLabels(payload, warnings);
   await tplWrite((b) => tenantFetch('dest', '/cs/v1/assessment-templates/' + matchId, { method: 'PUT', body: b }), payload, warnings);
   await tplApplyTags(src, matchId, mapTag, warnings);
   return { action: 'updated', templateId: matchId, questions, tagged, tagsCreated: tags.made, kept, backup: dest, warnings };
@@ -1762,7 +1851,7 @@ async function tenantCopyTemplate(srcTemplateId, destTemplates, mapTag = () => n
   if (!src) throw new Error('Source assessment template not found.');
   const match = destTemplates.find((t) => tplNorm(t.title) === tplNorm(src.title));
   if (match) return match.assessment_template_id || match.id;
-  const created = await tplWrite((b) => tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates', { method: 'POST', body: b }), tplCreatePayload(src, mapTag), []);
+  const created = await tplCreateSafe(tplCreatePayload(src, mapTag), []);
   if (tplUsedTags(src).size) await tplApplyTags(src, created.assessment_template_id, mapTag, []).catch(() => 0);
   destTemplates.push({ title: src.title, assessment_template_id: created.assessment_template_id });
   return created.assessment_template_id;
