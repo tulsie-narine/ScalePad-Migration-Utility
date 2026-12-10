@@ -1594,22 +1594,90 @@ function tplFixLabels(payload, warnings) {
 }
 
 /** One source criterion as a write payload; `id` is the destination criterion to update, or null to add. */
-function tplCriterion(cr, id) {
+function tplCriterion(cr, id, mapFollowUp = () => null) {
   const label = cr.label_enum || cr.label_key;
   // The API rejects empty descriptions (422), so blank criteria get their rating label.
   const out = { assessment_template_criterion_id: id || null, label_enum: label,
     description: String(cr.description || '').trim() || TPL_CRITERION_TEXT[label] || label || 'No description' };
   if (cr.default_public_comment != null) out.default_public_comment = cr.default_public_comment;
   if (cr.default_internal_comment != null) out.default_internal_comment = cr.default_internal_comment;
-  // follow_up_template refers to the source tenant's records, which don't exist in the destination.
+  // "Initiative:<id>" / "Task:<id>" name a source-tenant template: re-point it at the destination's.
+  const followUp = cr.follow_up_template != null ? mapFollowUp(cr.follow_up_template) : null;
+  if (followUp) out.follow_up_template = followUp;
   return out;
 }
 
-/** Responses on a source template that carry a follow-up (left behind: it points at the source tenant). */
-function tplFollowUps(src) {
-  let n = 0;
-  for (const c of src.categories || []) for (const q of c.questions || []) for (const cr of q.criteria || []) if (cr.follow_up_template != null) n++;
-  return n;
+/**
+ * "Create … on assessment completion" follow-ups (follow_up_template: "Initiative:<id>", "Task:<id>"
+ * or "Ticket:<id>") point at templates in the source tenant. Match each by name in the destination,
+ * copying the template there when it's missing, and return a function that rewrites the reference.
+ * Ticket templates have no API, so those follow-ups are reported and left off.
+ */
+async function tplFollowUpMapper(src, warnings) {
+  const refs = new Map();
+  for (const c of src.categories || []) for (const q of c.questions || []) for (const cr of q.criteria || []) {
+    const v = cr.follow_up_template; if (v == null) continue;
+    const m = String(v).match(/^(\w+):(.+)$/); if (!m) continue;
+    refs.set(String(v), { kind: m[1], id: m[2], count: (refs.get(String(v))?.count || 0) + 1 });
+  }
+  const map = {};
+  if (!refs.size) return () => null;
+  const kinds = new Set([...refs.values()].map((r) => r.kind));
+  const tally = (kind) => [...refs.values()].filter((r) => r.kind === kind).reduce((n, r) => n + r.count, 0);
+
+  if (kinds.has('Initiative')) {
+    const [sl, dl] = await Promise.all([tenantList('source', '/cs/v1/initiative-templates'), tenantList('dest', '/cs/v1/initiative-templates')]);
+    const byName = new Map(dl.map((t) => [tplNorm(t.name), t.initiative_template_id]));
+    let destTags = null;
+    for (const [ref, r] of refs) {
+      if (r.kind !== 'Initiative') continue;
+      const st = sl.find((t) => t.initiative_template_id === r.id);
+      if (!st) { warnings.push('A response follow-up points at an initiative template the source no longer has; it was left off.'); continue; }
+      let destId = byName.get(tplNorm(st.name));
+      if (!destId) {
+        try {
+          const x = (await tenantFetch('source', '/cs/v1/initiative-templates/' + r.id))?.initiative_template || st;
+          destTags = destTags || await tenantList('dest', '/app/v1/tags');
+          const tagIds = (x.tags || []).map((g) => destTags.find((d) => tplNorm(d.name) === tplNorm(g.name || g.label))?.tag_id).filter(Boolean);
+          const lines = (rows) => (rows || []).map(({ budget_line_item_id, recurring_line_item_id, id, ...rest }) => rest);
+          destId = (await tenantFetch('dest', '/cs/v1/initiative-templates', { method: 'POST', body: { initiative_template: {
+            name: x.name, executive_summary_json: x.executive_summary_json || null, business_value_json: x.business_value_json || null,
+            budget_line_items: lines(x.budget_line_items), recurring_line_items: lines(x.recurring_line_items),
+            action_items: x.action_items || [], estimated_hours: x.estimated_hours || null, tag_ids: tagIds,
+            budget_model: x.budget_model || null, cost_type: x.cost_type || null, recurrence: x.recurrence ?? null, duration: x.duration ?? null,
+          } } }))?.initiative_template_id;
+          if (destId) { byName.set(tplNorm(x.name), destId); warnings.push('Initiative template "' + x.name + '" was copied to the destination for a response follow-up.'); }
+        } catch (error) { warnings.push('Initiative template "' + st.name + '" couldn’t be copied for a response follow-up: ' + error.message); }
+      }
+      if (destId) map[ref] = 'Initiative:' + destId;
+    }
+  }
+
+  if (kinds.has('Task')) {
+    const [sl, dl] = await Promise.all([tenantList('source', '/app/v1/task-templates'), tenantList('dest', '/app/v1/task-templates')]);
+    const byTitle = new Map(dl.map((t) => [tplNorm(t.title), t.task_template_id]));
+    for (const [ref, r] of refs) {
+      if (r.kind !== 'Task') continue;
+      const st = sl.find((t) => t.task_template_id === r.id);
+      if (!st) { warnings.push('A response follow-up points at a task template the source no longer has; it was left off.'); continue; }
+      let destId = byTitle.get(tplNorm(st.title));
+      if (!destId) {
+        try {
+          destId = (await tenantFetch('dest', '/app/v1/task-templates', { method: 'POST', body: { task_template: { title: st.title, description_json: st.description_json || null, category: st.category || null } } }))?.task_template_id;
+          if (destId) { byTitle.set(tplNorm(st.title), destId); warnings.push('Task template "' + st.title + '" was copied to the destination for a response follow-up.'); }
+        } catch (error) { warnings.push('Task template "' + st.title + '" couldn’t be copied for a response follow-up: ' + error.message); }
+      }
+      if (destId) map[ref] = 'Task:' + destId;
+    }
+  }
+
+  for (const kind of kinds) {
+    if (kind === 'Initiative' || kind === 'Task') continue;
+    { const n = tally(kind); warnings.push(n + ' response follow-up' + (n === 1 ? ' that creates a ' : 's that create a ') + kind.toLowerCase() + (n === 1 ? ' wasn’t' : ' weren’t') + ' copied: ScalePad has no API for ' + kind.toLowerCase() + ' templates. Set ' + (n === 1 ? 'it' : 'them') + ' in ScalePad CS.'); }
+  }
+  const copied = [...refs].filter(([ref]) => map[ref]).reduce((n, [, r]) => n + r.count, 0);
+  if (copied) warnings.push(copied + ' response follow-up' + (copied === 1 ? '' : 's') + ' (create on assessment completion) copied.');
+  return (ref) => map[String(ref)] || null;
 }
 
 /**
@@ -1673,12 +1741,12 @@ function tplCategory(c, id, questions) {
 }
 
 /** Payload that creates a copy of `src` in the destination. */
-function tplCreatePayload(src, mapTag) {
+function tplCreatePayload(src, mapTag, mapFollowUp) {
   return { assessment_template: {
     title: src.title, description: String(src.description || '').trim() || src.title,
     is_category_weight_evenly_distributed: !!src.is_category_weight_evenly_distributed,
     categories: (src.categories || []).map((c) => tplCategory(c, null,
-      (c.questions || []).map((q) => tplQuestion(q, null, (q.criteria || []).map((cr) => tplCriterion(cr, null)), mapTag)))),
+      (c.questions || []).map((q) => tplQuestion(q, null, (q.criteria || []).map((cr) => tplCriterion(cr, null, mapFollowUp)), mapTag)))),
   } };
 }
 
@@ -1688,7 +1756,7 @@ function tplCreatePayload(src, mapTag) {
  * response label) and sent with their ids: answers already given on the destination stay attached.
  * Anything only the destination has is echoed back unchanged and listed in `kept`, never deleted.
  */
-function tplUpdatePayload(src, dest, mapTag) {
+function tplUpdatePayload(src, dest, mapTag, mapFollowUp) {
   const kept = [];
   const take = (pool, test) => { const i = pool.findIndex(test); return i < 0 ? null : pool.splice(i, 1)[0]; };
   const destCats = [...(dest.categories || [])];
@@ -1702,7 +1770,7 @@ function tplUpdatePayload(src, dest, mapTag) {
         const label = cr.label_enum || cr.label_key;
         const dcr = take(destCr, (x) => x.label_enum === label && tplNorm(x.description) === tplNorm(cr.description))
           || take(destCr, (x) => x.label_enum === label);
-        return tplCriterion(cr, dcr?.assessment_template_criterion_id);
+        return tplCriterion(cr, dcr?.assessment_template_criterion_id, mapFollowUp);
       });
       // Responses only the destination has may already hold answers: keep them.
       for (const x of destCr) { criteria.push(echoCriterion(x)); kept.push('Response "' + (x.description || x.label_enum) + '" on "' + q.title + '"'); }
@@ -1829,16 +1897,15 @@ async function tenantCopyTemplateTo({ templateId, mode = 'skip' }) {
   const mapTag = (id) => tags.map[id] || null;
   const questions = (src.categories || []).reduce((n, c) => n + (c.questions || []).length, 0);
   const tagged = (src.categories || []).reduce((n, c) => n + (c.questions || []).filter((q) => (q.tags || []).length).length, 0);
-  const followUps = tplFollowUps(src);
-  if (followUps) warnings.push(followUps + ' response follow-up' + (followUps === 1 ? '' : 's') + ' weren’t copied: they point at records in the source tenant.');
+  const mapFollowUp = await tplFollowUpMapper(src, warnings);
   if (!matchId) {
-    const created = await tplCreateSafe(tplCreatePayload(src, mapTag), warnings);
+    const created = await tplCreateSafe(tplCreatePayload(src, mapTag, mapFollowUp), warnings);
     if (tagged) await tplApplyTags(src, created.assessment_template_id, mapTag, warnings);
     return { action: 'created', templateId: created.assessment_template_id, questions, tagged, tagsCreated: tags.made, warnings };
   }
   const dest = (await tenantFetch('dest', '/cs/v1/assessment-templates/' + matchId))?.assessment_template;
   if (!dest) throw new Error('The destination template "' + src.title + '" could not be read.');
-  const { payload, kept } = tplUpdatePayload(src, dest, mapTag);
+  const { payload, kept } = tplUpdatePayload(src, dest, mapTag, mapFollowUp);
   tplFixLabels(payload, warnings);
   await tplWrite((b) => tenantFetch('dest', '/cs/v1/assessment-templates/' + matchId, { method: 'PUT', body: b }), payload, warnings);
   await tplApplyTags(src, matchId, mapTag, warnings);
@@ -1851,7 +1918,7 @@ async function tenantCopyTemplate(srcTemplateId, destTemplates, mapTag = () => n
   if (!src) throw new Error('Source assessment template not found.');
   const match = destTemplates.find((t) => tplNorm(t.title) === tplNorm(src.title));
   if (match) return match.assessment_template_id || match.id;
-  const created = await tplCreateSafe(tplCreatePayload(src, mapTag), []);
+  const created = await tplCreateSafe(tplCreatePayload(src, mapTag, await tplFollowUpMapper(src, [])), []);
   if (tplUsedTags(src).size) await tplApplyTags(src, created.assessment_template_id, mapTag, []).catch(() => 0);
   destTemplates.push({ title: src.title, assessment_template_id: created.assessment_template_id });
   return created.assessment_template_id;
