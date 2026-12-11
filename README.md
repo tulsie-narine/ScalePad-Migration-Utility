@@ -486,6 +486,8 @@ Every item is also collected in the **Migration issues** centre (the clipboard i
 | Strategy Overview shows no data | Reload the Strategy Overview tab once. |
 | A client isn't matched | Search for it in the client's row and click it, or choose **Skip — don't migrate**. Your choice is remembered. |
 | "Worth a look: answers without a matching question" | The template changed since the audit was taken. The unmatched answers are listed in the assessment's notes. |
+| "Permissions missing: FeatureScorecardRoadmap" | The ScalePad client has no ScalePad CS or Lifecycle Manager licence, and ScalePad refuses roadmap items on unlicensed clients. Assign a licence in ScalePad, then retry. Step 2 flags these clients before you run. |
+| "Blocked by ScalePad's API firewall" | Some text looks like database code (for example a quote followed by ; or --, or sleep(…)). The utility leaves out just those lines and retries; the run summary names what was left out. The full text stays in the source. |
 | Something failed | Open **Migration issues** and read the reason. Fix it, then clear your client selection and click **Retry N Clients** at the bottom. Only the problem items are redone. |
 | Ready to migrate shows no clients | That filter only shows clients whose roadmap has been counted. Click **Count roadmap items** first. |
 | I want to undo a test run | Use **Client clean up** on that client. |

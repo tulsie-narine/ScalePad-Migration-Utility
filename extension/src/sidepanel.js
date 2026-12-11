@@ -601,6 +601,7 @@ function renderUtilities() {
 //  review = copied, but worth a look
 //  failed = a record or field did not get into ScalePad CS
 const OUTCOME_RULES = [
+  ['review', 'Text blocked by ScalePad’s API firewall was left out', /API firewall blocked/i],
   ['auto', 'Restored after being deleted in ScalePad CS', /created again/i],
   ['auto', 'Dates moved to the earliest quarter ScalePad CS allows', /earlier than ScalePad CS allows/i],
   ['auto', 'Default owner used (no matching ScalePad CS user)', /no matching ScalePad user|default user from Settings/i],
@@ -3936,6 +3937,9 @@ function renderClientRow(co) {
     h('div', { class: 'client-top' },
       h('span', { class: 'review-main' }, h('strong', { text: co.name }), h('small', { text: meta })),
       chip),
+    m?.clientId && c.spClients?.find((x) => x.id === m.clientId)?.license === null
+      ? h('div', { class: 'callout callout-warn', style: 'margin:8px 0 0' }, icon('alert'), h('div', { text: 'This ScalePad client has no ScalePad CS or Lifecycle Manager licence, so ScalePad will refuse its initiatives. Assign a licence in ScalePad first, or skip it.' }))
+      : '',
     m?.clientId ? h('div', { class: 'client-target' },
       icon('chevron'), h('span', { text: m.clientName }),
       h('button', { class: 'link-btn', type: 'button', onclick: () => { c.picking = c.picking === co.id ? null : co.id; renderPropel(sourceById(eng().id)); } }, c.picking === co.id ? 'Cancel' : 'Change')) : '',

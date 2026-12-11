@@ -71,7 +71,17 @@ async function lmxFetchOnce(path, { method, body, key }) {
       try { data = JSON.parse(text); } catch { data = text; }
     }
     if (!res.ok) {
-      const detail = data?.errors?.[0]?.detail || data?.errors?.[0]?.title || res.statusText;
+      // ScalePad's API firewall answers with an HTML "403 Forbidden" page, not a JSON error.
+      if (res.status === 403 && typeof data === 'string' && /^\s*</.test(data)) {
+        const error = new Error(`LMX API ${method} ${path} -> 403: blocked by ScalePad's API firewall (some of the text looks like database code)`);
+        error.firewall = true;
+        throw error;
+      }
+      let detail = data?.errors?.[0]?.detail || data?.errors?.[0]?.title || res.statusText;
+      const feature = String(detail).match(/Permissions missing: (Feature\w+)/);
+      if (feature) detail += feature[1] === 'FeatureScorecardRoadmap'
+        ? ' — this ScalePad client has no ScalePad CS or Lifecycle Manager licence, so ScalePad refuses roadmap items for it. Assign a licence in ScalePad, then retry.'
+        : ' — the ScalePad licence on this client or account doesn’t include this feature.';
       const error = new Error(`LMX API ${method} ${path} -> ${res.status}: ${detail}`);
       error.retryable = [429, 500, 502, 503, 504].includes(res.status);
       throw error;
@@ -85,14 +95,97 @@ async function lmxFetchOnce(path, { method, body, key }) {
   }
 }
 
+// Text left out because ScalePad's API firewall blocks it; drained into the run's notes.
+const lmxFirewallNotes = [];
+const FIREWALL_NOTE_TEXT = '[Left out: ScalePad’s API firewall blocks this text. See the source for it.]';
+const FIREWALL_FIELD_LABELS = { name: 'name', executive_summary_json: 'summary', business_value_json: 'business value', recurring_line_items: 'recurring costs', budget_line_items: 'one-time costs', description: 'description', comment: 'comment' };
+
+/** True when the firewall blocks this body. The probe is an initiative create with no client, so ScalePad never stores it. */
+async function lmxFirewallBlocks(body, key) {
+  const { client_key, client_id, ...probe } = body;
+  try { await lmxFetchOnce('/lifecycle-manager/v1/initiatives', { method: 'POST', body: probe, key }); return false; }
+  catch (error) { return !!error.firewall; }
+}
+
+/** The text pieces in a value: string lines, and the text nodes of rich-text (ProseMirror) JSON strings. */
+function firewallUnits(value, path = []) {
+  if (typeof value === 'string') {
+    if (/^\s*\{/.test(value)) {
+      try {
+        const doc = JSON.parse(value);
+        if (doc && doc.type === 'doc') {
+          const out = [];
+          const walk = (node, p) => { if (node?.type === 'text' && typeof node.text === 'string') out.push({ path, doc: p }); (node?.content || []).forEach((n, i) => walk(n, [...p, 'content', i])); };
+          walk(doc, []);
+          return out;
+        }
+      } catch { /* plain text */ }
+    }
+    return value.split('\n').map((_, line) => ({ path, line }));
+  }
+  if (Array.isArray(value)) return value.flatMap((v, i) => firewallUnits(v, [...path, i]));
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => firewallUnits(v, [...path, k]));
+  return [];
+}
+
+const getAt = (obj, path) => path.reduce((o, k) => (o == null ? o : o[k]), obj);
+function setAt(obj, path, v) { if (!path.length) return v; const copy = Array.isArray(obj) ? [...obj] : { ...obj }; copy[path[0]] = setAt(obj[path[0]], path.slice(1), v); return copy; }
+
+/** Apply one unit's text (or a replacement) inside a field value. */
+function withUnit(value, unit, fn) {
+  const leaf = getAt(value, unit.path);
+  if (unit.doc) {
+    const doc = JSON.parse(leaf); const node = getAt(doc, unit.doc);
+    node.text = fn(node.text);
+    return setAt(value, unit.path, JSON.stringify(doc));
+  }
+  const lines = leaf.split('\n'); lines[unit.line] = fn(lines[unit.line]);
+  return setAt(value, unit.path, lines.join('\n'));
+}
+
+/** Only this unit's text kept: every other string in the field emptied, so the probe tests it alone. */
+function isolateUnit(value, unit) {
+  const units = firewallUnits(value);
+  let out = value;
+  for (const u of units) if (u !== unit && !(String(u.path) === String(unit.path) && u.line === unit.line && String(u.doc) === String(unit.doc))) out = withUnit(out, u, () => '');
+  return out;
+}
+
+/** Leave out the text the firewall blocks. Returns the cleaned body, or null when nothing could be isolated. */
+async function lmxFirewallRepair(body, key) {
+  let cleaned = body; const notes = [];
+  for (const field of Object.keys(body)) {
+    if (field === 'client_key' || field === 'client_id' || body[field] == null) continue;
+    if (!(await lmxFirewallBlocks({ [field]: body[field] }, key))) continue;
+    let value = body[field]; let left = 0;
+    for (const unit of firewallUnits(value)) {
+      if (!(await lmxFirewallBlocks({ [field]: isolateUnit(body[field], unit) }, key))) continue;
+      // A required short field (the name) keeps its words, minus the punctuation that looks like code.
+      value = withUnit(value, unit, (t) => (field === 'name' ? String(t).replace(/['";()]|--/g, ' ').replace(/\s+/g, ' ').trim() : FIREWALL_NOTE_TEXT));
+      left++;
+    }
+    if (left) { cleaned = { ...cleaned, [field]: value }; notes.push(left + ' piece' + (left === 1 ? '' : 's') + ' of text in the ' + (FIREWALL_FIELD_LABELS[field] || field.replace(/_/g, ' '))); }
+  }
+  if (!notes.length) return null;
+  const label = body.name ? '"' + String(body.name).slice(0, 80) + '": ' : '';
+  lmxFirewallNotes.push(label + 'ScalePad’s API firewall blocked ' + notes.join(' and ') + ' (it looks like database code), so ' + (notes.length > 1 || /pieces/.test(notes[0]) ? 'they were' : 'it was') + ' left out. The full text stays in the source.');
+  return cleaned;
+}
+
 async function lmxFetch(path, { method = 'GET', body, apiKey } = {}) {
   const key = apiKey || (await getConfig()).apiKey;
   if (!key) throw new Error('No LMX API key configured yet.');
   let attempt = 0;
+  let repaired = false;
   while (true) {
     try {
       return await lmxFetchOnce(path, { method, body, key });
     } catch (error) {
+      if (error.firewall && !repaired && ['POST', 'PUT', 'PATCH'].includes(method) && body && typeof body === 'object' && !(body instanceof FormData)) {
+        repaired = true;
+        const cleaned = await lmxFirewallRepair(body, key).catch(() => null);
+        if (cleaned) { body = cleaned; continue; }
+      }
       if (!shouldRetryLmx(method, error) || attempt >= LMX_RETRY_DELAYS_MS.length) throw error;
       const delay = LMX_RETRY_DELAYS_MS[attempt++];
       reportMigrationProgress(`LMX ${method} ${path} failed; retrying in ${delay}ms (${attempt}/${LMX_RETRY_DELAYS_MS.length})…`);
@@ -156,7 +249,7 @@ const lmx = {
 async function allLmxClients() {
   const clients = new Map();
   let cursor = null;
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; page < 100; page++) {
     const result = await lmx.lookupClientsPage({ pageSize: 50, cursor });
     for (const client of result.data || []) clients.set(client.id || client.label, client);
     if (!result.next_cursor) break;
@@ -2751,9 +2844,19 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case 'CLEANUP_DELETE_TYPE':
           return sendResponse({ ok: true, data: await cleanupDeleteType(message.payload) });
         case 'MIGRATE_PROPEL_AUDIT':
-          return sendResponse({ ok: true, data: await migratePropelAudit(message.payload) });
+        {
+          lmxFirewallNotes.length = 0;
+          const out = await migratePropelAudit(message.payload);
+          if (lmxFirewallNotes.length) out.warnings = [...(out.warnings || []), ...lmxFirewallNotes.splice(0)];
+          return sendResponse({ ok: true, data: out });
+        }
         case 'MIGRATE_PROPEL_PROJECT':
-          return sendResponse({ ok: true, data: await migratePropelProject(message.payload) });
+        {
+          lmxFirewallNotes.length = 0;
+          const out = await migratePropelProject(message.payload);
+          if (lmxFirewallNotes.length) out.notes = [...(out.notes || []), ...lmxFirewallNotes.splice(0).map((detail) => ({ kind: 'firewall', detail }))];
+          return sendResponse({ ok: true, data: out });
+        }
         case 'LINK_PROPEL_FINDINGS':
           return sendResponse({ ok: true, data: await linkPropelFindings(message.payload) });
         case 'TEMPLATE_GET': {
@@ -2810,6 +2913,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             cursor = res?.next_cursor;
             if (!cursor) break;
           }
+          // Licence per client (the lookup carries it): ScalePad refuses roadmap items on unlicensed clients.
+          try {
+            const lic = new Map((await allLmxClients()).map((c) => [c.id, c.license ?? null]));
+            for (const c of clients) if (lic.has(c.id)) c.license = lic.get(c.id);
+          } catch { /* licence unknown: no warning shown */ }
           return sendResponse({ ok: true, data: clients });
         }
         case 'LIST_INITIATIVE_TEMPLATE_NAMES': {
