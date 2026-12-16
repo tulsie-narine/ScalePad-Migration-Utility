@@ -62,7 +62,7 @@ window.MIGRATION_SOURCES = [
     origins: ['https://app.lifecycleinsights.io/*', 'https://lm.scalepad.com/*'],
     match: /^https:\/\/app\.lifecycleinsights\.io\//i,
     startUrl: 'https://app.lifecycleinsights.io/dashboard',
-    status: 'building', // report only for now; gap migration comes next
+    status: 'ready',
   },
   {
     id: 'vciotoolbox',
@@ -132,12 +132,14 @@ window.MIGRATION_SOURCES = [
 // Which ScalePad product a utility belongs to. Accents are the canonical product accents:
 // Lifecycle Manager = Atmosphere, ControlMap = Galaxy, Backup Radar = Radar, Quoter = Cosmos.
 // The list is ordered, and that order is the order the groups appear in.
-// `icon` is the product's official mark, as served by ScalePad (app.scalepad.com/i/graphic/product/...).
-// Quoter has no approved icon in this repository yet, so it shows a plain tile until one is added.
+// `icon` is the product's official square icon from the ScalePad Brand Hub logo library (Frontify).
+// ScalePad CS has no icon of its own (its logo is the ScalePad mark plus "CS"), so it uses the ScalePad icon;
+// `iconPlate` sits that dark mark on a white tile so it lines up with the filled ControlMap and Quoter tiles.
+// Backup Radar has no tools here yet; add its icon when it does.
 window.SCALEPAD_PRODUCTS = [
-  { id: 'scalepad-cs', name: 'ScalePad CS', accent: '#489D7E', icon: '../icons/scalepad-cs-icon.svg', tagline: 'Client success & account management' },
+  { id: 'scalepad-cs', name: 'ScalePad CS', accent: '#489D7E', icon: '../icons/scalepad-cs-icon.svg', iconPlate: true, tagline: 'Client success & account management' },
   { id: 'controlmap', name: 'ControlMap', accent: '#683568', icon: '../icons/controlmap-icon.svg', tagline: 'Compliance & workstreams' },
-  { id: 'quoter', name: 'Quoter', accent: '#B71E74', icon: null, tagline: 'Quoting' },
+  { id: 'quoter', name: 'Quoter', accent: '#B71E74', icon: '../icons/quoter-icon.svg', tagline: 'Quoting' },
   { id: 'backup-radar', name: 'Backup Radar', accent: '#226093', icon: null, tagline: 'Backup monitoring' },
 ];
 

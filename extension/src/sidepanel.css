@@ -58,7 +58,7 @@ h1, h2, h3, p { margin: 0; }
 .app-shell { height: 100vh; display: flex; flex-direction: column; }
 .app-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 56px; padding: 0 8px 0 16px; background: var(--surface); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
 .brand { display: flex; align-items: center; padding: 4px; margin-left: -4px; border: 0; background: none; border-radius: 6px; }
-.brand img { display: block; height: 24px; width: auto; }
+.brand img { display: block; height: 18px; width: auto; }
 .header-actions { display: flex; align-items: center; gap: 4px; }
 .hdr-btn { position: relative; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font-size: 15px; font-weight: 500; }
 .hdr-btn:hover, .hdr-btn.is-active { background: var(--oxygen); }
@@ -792,7 +792,7 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .header-actions { flex: 0 0 auto; }
 @media (max-width: 359px) {
   .app-header { gap: 4px; padding: 0 2px 0 10px; }
-  .brand img { height: 19px; }
+  .brand img { height: 16px; }
   .header-actions { gap: 0; }
   .hdr-btn { gap: 6px; padding: 0 6px; font-size: 14px; }
   .hdr-btn.is-narrow-icon { width: 36px; }
@@ -807,6 +807,10 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .nav-row .reorder-btns, .nav-row > .btn { justify-self: end; display: flex; gap: 4px; }
 .nav-row .reorder-btns .icon-btn { width: 32px; height: 32px; }
 .app-logo.prod-mark img { padding: 0; }
+.app-logo.prod-mark.is-plate { background: var(--surface); border: 1px solid var(--line); }
+.app-logo.prod-mark.is-plate img { padding: 18%; }
+.screen-head.has-mark .app-logo.is-plate img { padding: 20%; }
+.prod-tag img.is-plate { padding: 1px; }
 .app-logo.src-mark { border: 1px solid var(--line); background: var(--surface); }
 .app-logo.src-mark img { padding: 2px; }
 .app-logo.is-plain { background: var(--neutral-bg); color: var(--neutral-fg); font-size: 12px; font-weight: 700; border: 0; }

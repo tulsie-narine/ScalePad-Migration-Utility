@@ -440,8 +440,8 @@ function matchesQuery(words, q) {
 // ----- marks: official product icons, vendor logos for sources, line icons for actions -----
 
 function productMark(product) {
-  if (product?.icon) return h('span', { class: 'app-logo prod-mark' }, h('img', { src: product.icon, alt: '' }));
-  // No approved mark in the repository yet (Quoter): a plain neutral tile, never a made-up logo.
+  if (product?.icon) return h('span', { class: 'app-logo prod-mark' + (product.iconPlate ? ' is-plate' : '') }, h('img', { src: product.icon, alt: '' }));
+  // No approved icon in the repository: a plain neutral tile, never a made-up logo.
   return h('span', { class: 'app-logo prod-mark is-plain', text: (product?.name || '?').slice(0, 1) });
 }
 function sourceMark(source) {
@@ -456,7 +456,7 @@ function lineMark(name) { return h('span', { class: 'app-logo line-mark' }, icon
 function productTag(productId) {
   const p = productById(productId);
   if (!p) return '';
-  return h('span', { class: 'prod-tag' }, p.icon ? h('img', { src: p.icon, alt: '' }) : '', p.name);
+  return h('span', { class: 'prod-tag' }, p.icon ? h('img', { src: p.icon, alt: '', class: p.iconPlate ? 'is-plate' : null }) : '', p.name);
 }
 
 // ----- rows -----
