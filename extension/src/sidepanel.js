@@ -1589,7 +1589,7 @@ function renderTemplateResponses() {
 const TENANT_OBJECTS = {
   initiatives: 'Initiatives', goals: 'Goals', notes: 'Notes', assessments: 'Assessments',
   meetings: 'Meetings', tasks: 'Tasks', agreements: 'Agreements', deliverables: 'Deliverables',
-  extras: 'Initiative tags, links & files', clientTags: 'Client tags',
+  extras: 'Initiative tags, links & files', clientTags: 'Client tags', clientTeam: 'Client team',
 };
 // Account-wide setup, copied once per run (cross-tenant only) and matched by name.
 const TENANT_ACCOUNT = {

@@ -2229,6 +2229,67 @@ async function tenantAccountSetup({ types = [], userMap } = {}) {
 }
 
 /**
+ * Fill in a destination assessment from its source: answers, comments, summary and completion.
+ * Answers are matched by category + question title (then by position), and criteria by response
+ * label. Nothing is assumed to have saved: the destination is read back and every answer that is
+ * missing, unmatched or unsaved is returned in `problems`. When repairing an earlier copy, one that
+ * already has answers is left alone so edits made in the destination are kept.
+ */
+async function tenantReplayAnswers(detail, a, newId, repairing) {
+  const norm = (s) => String(s || '').trim().toLowerCase();
+  const warnings = [];
+  const problems = [];
+  const selOf = (q) => (q.criteria_list || []).find((x) => x.is_selected);
+  const readDest = async () => (await tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId))?.assessment || {};
+  const inst = await readDest();
+  const destQs = [];
+  (inst.category_list || []).forEach((c, ci) => (c.question_list || []).forEach((q, qi) => destQs.push({ c, q, ci, qi })));
+  if (repairing && destQs.some(({ q }) => selOf(q))) return { skipped: true, warnings, problems };
+  const byTitle = new Map(destQs.map(({ c, q }) => [norm(c.title) + '|' + norm(q.title), q]));
+  const byPos = new Map(destQs.map(({ q, ci, qi }) => [ci + '|' + qi, q]));
+  const evaluations = [];
+  const comments = [];
+  const lost = [];
+  (detail.category_list || []).forEach((c, ci) => (c.question_list || []).forEach((q, qi) => {
+    const sel = selOf(q);
+    const label = (c.title || 'Category ' + (ci + 1)) + ' / ' + (q.title || 'Question ' + (qi + 1));
+    let t = byTitle.get(norm(c.title) + '|' + norm(q.title));
+    if (!t) {
+      const p = byPos.get(ci + '|' + qi);
+      if (p && (!p.title || !q.title || norm(p.title) === norm(q.title))) t = p;
+    }
+    if (!t) { if (sel) lost.push(label); return; }
+    if (sel) {
+      const crit = t.criteria_list || [];
+      const tc = crit.find((x) => norm(x.label_key) === norm(sel.label_key) || norm(x.display_label) === norm(sel.display_label))
+        || (crit.length === (q.criteria_list || []).length ? crit[(q.criteria_list || []).indexOf(sel)] : null);
+      if (tc) evaluations.push({ question_id: t.assessment_question_id, selected_criteria_id: tc.assessment_criterion_id });
+      else lost.push(label);
+    }
+    const pub = typeof q.public_comment === 'string' ? q.public_comment : q.public_comment?.comment_plain_text;
+    if (pub) comments.push({ id: t.assessment_question_id, kind: 'public', text: pub });
+    const internal = (q.internal_comments || []).map((x) => (typeof x === 'string' ? x : x?.comment_plain_text || x?.comment)).filter(Boolean).join('\n');
+    if (internal) comments.push({ id: t.assessment_question_id, kind: 'internal', text: internal });
+  }));
+  let sent = true;
+  for (let i = 0; i < evaluations.length; i += 25) {
+    const ok = await attempt(problems, 'Answers', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/evaluate', { method: 'PUT', body: { question_evaluations: evaluations.slice(i, i + 25) } }));
+    if (!ok) sent = false;
+  }
+  if (sent && evaluations.length) {
+    const saved = new Map();
+    for (const c of (await readDest()).category_list || []) for (const q of c.question_list || []) { const s = selOf(q); if (s) saved.set(q.assessment_question_id, s.assessment_criterion_id); }
+    const missing = evaluations.filter((e) => saved.get(e.question_id) !== e.selected_criteria_id).length;
+    if (missing) problems.push(missing + ' of ' + evaluations.length + ' answer(s) were sent but are not saved on the destination assessment');
+  }
+  if (lost.length) problems.push(lost.length + ' answer(s) could not be matched to a destination question or response (' + lost.slice(0, 5).join('; ') + (lost.length > 5 ? '; …' : '') + ')');
+  for (const cm of comments) await attempt(warnings, cm.kind + ' comment', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/questions/' + cm.id + '/comment/' + cm.kind, { method: 'PUT', body: { comment_plain_text: cm.text.slice(0, 1000) } }));
+  if (detail.internal_comment) await attempt(warnings, 'Summary', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/internal-comment', { method: 'PUT', body: { internal_comment: String(detail.internal_comment).slice(0, 1000) } }));
+  if (a.status === 'Completed' || a.completed_at) await attempt(warnings, 'Mark complete', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/completion-status', { method: 'PUT', body: { is_completed: true } }));
+  return { skipped: false, warnings, problems };
+}
+
+/**
  * Migrate one client. payload: { src:{id,name}, dst:{id,name}, objects:{initiatives,goals,notes,assessments,…}, primaryUserId }
  * Returns per-type counts, warnings, and errors. Never re-creates anything already in the ledger.
  */
@@ -2331,48 +2392,34 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     const destTemplates = (await tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates'))?.data || [];
     for (const a of await tenantPages('source', filt('assessments'))) {
       const lk = dst.id + '|assessment|' + a.id;
-      if (ledger[lk]) { bump('assessments', 'skipped'); continue; }
+      const ak = dst.id + '|assessmentAnswers|' + a.id; // written only once the answers are confirmed saved
+      if (ledger[lk] && ledger[ak]) { bump('assessments', 'skipped'); continue; }
       try {
         const detail = (await tenantFetch('source', '/lifecycle-manager/v1/assessments/' + a.id))?.assessment;
-        const evaluatorId = resolveUser(detail.evaluate_user_id || detail.evaluate_user?.id || a.evaluate_user_id || null,
-          detail.evaluate_user?.email || detail.evaluate_user?.contact_info?.email || null, "Evaluator", a.title);
-        if (!evaluatorId) throw new Error('Choose a destination evaluating user.');
-        const templateId = await tenantCopyTemplate(detail.assessment_template_id, destTemplates, (id) => mapId('tags', id));
-        const created = await tenantFetch('dest', '/lifecycle-manager/v1/assessments', { method: 'POST', body: {
-          client_key: { id: dst.id }, title: a.title, assessment_template_id: templateId,
-          evaluate_user_id: evaluatorId, evaluate_at: a.evaluated_at || a.completed_at || new Date().toISOString(),
-        } });
-        const newId = created.id;
-        await record(lk, newId);
-        // Map answers by category + question title and criterion label.
-        const inst = (await tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId))?.assessment || {};
-        const norm = (s) => String(s || '').trim().toLowerCase();
-        const target = new Map();
-        for (const c of inst.category_list || []) for (const q of c.question_list || []) target.set(norm(c.title) + '|' + norm(q.title), q);
-        const evaluations = [];
-        const comments = [];
-        let unmatched = 0;
-        for (const c of detail.category_list || []) for (const q of c.question_list || []) {
-          const sel = (q.criteria_list || []).find((x) => x.is_selected);
-          const t = target.get(norm(c.title) + '|' + norm(q.title));
-          if (!t) { if (sel) unmatched++; continue; }
-          if (sel) {
-            const tc = (t.criteria_list || []).find((x) => norm(x.label_key) === norm(sel.label_key) || norm(x.display_label) === norm(sel.display_label));
-            if (tc) evaluations.push({ question_id: t.assessment_question_id, selected_criteria_id: tc.assessment_criterion_id });
-          }
-          const pub = typeof q.public_comment === 'string' ? q.public_comment : q.public_comment?.comment_plain_text;
-          if (pub) comments.push({ id: t.assessment_question_id, kind: 'public', text: pub });
-          const internal = (q.internal_comments || []).map((x) => (typeof x === 'string' ? x : x?.comment_plain_text || x?.comment)).filter(Boolean).join('\n');
-          if (internal) comments.push({ id: t.assessment_question_id, kind: 'internal', text: internal });
+        const repairing = !!ledger[lk];
+        let newId = ledger[lk];
+        if (!repairing) {
+          const evaluatorId = resolveUser(detail.evaluate_user_id || detail.evaluate_user?.id || a.evaluate_user_id || null,
+            detail.evaluate_user?.email || detail.evaluate_user?.contact_info?.email || null, "Evaluator", a.title);
+          if (!evaluatorId) throw new Error('Choose a destination evaluating user.');
+          const templateId = await tenantCopyTemplate(detail.assessment_template_id, destTemplates, (id) => mapId('tags', id));
+          const created = await tenantFetch('dest', '/lifecycle-manager/v1/assessments', { method: 'POST', body: {
+            client_key: { id: dst.id }, title: a.title, assessment_template_id: templateId,
+            evaluate_user_id: evaluatorId, evaluate_at: detail.evaluated_at || a.evaluated_at || a.completed_at || new Date().toISOString(),
+          } });
+          newId = created.id;
+          await record(lk, newId);
         }
-        const w = [];
-        for (let i = 0; i < evaluations.length; i += 25) await attempt(w, 'Answers', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/evaluate', { method: 'PUT', body: { question_evaluations: evaluations.slice(i, i + 25) } }));
-        for (const cm of comments) await attempt(w, cm.kind + ' comment', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/questions/' + cm.id + '/comment/' + cm.kind, { method: 'PUT', body: { comment_plain_text: cm.text.slice(0, 1000) } }));
-        if (detail.internal_comment) await attempt(w, 'Summary', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/internal-comment', { method: 'PUT', body: { internal_comment: String(detail.internal_comment).slice(0, 1000) } }));
-        if (a.status === 'Completed' || a.completed_at) await attempt(w, 'Mark complete', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/completion-status', { method: 'PUT', body: { is_completed: true } }));
-        if (unmatched) w.push(unmatched + ' answer(s) had no matching question');
-        for (const x of w) out.warnings.push(a.title + ' — ' + x);
-        bump('assessments', 'created');
+        const replay = await tenantReplayAnswers(detail, a, newId, repairing);
+        for (const x of replay.warnings) out.warnings.push(a.title + ' — ' + x);
+        if (replay.problems.length) {
+          // Not recorded as complete, so the next run repairs this copy instead of skipping or duplicating it.
+          for (const p of replay.problems) out.errors.push('Assessment "' + a.title + '": ' + p + '. Run again to retry the answers.');
+          bump('assessments', 'failed');
+        } else {
+          await record(ak, 'ok');
+          bump(repairing ? 'assessment answers' : 'assessments', replay.skipped ? 'skipped' : 'created');
+        }
       } catch (error) { bump('assessments', 'failed'); out.errors.push('Assessment "' + a.title + '": ' + error.message); }
       await sleep(120);
     }
@@ -2571,6 +2618,45 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
         bump('client tags', 'created');
       } else bump('client tags', 'skipped');
     } catch (error) { bump('client tags', 'failed'); out.errors.push('Client tags: ' + error.message); }
+  }
+
+  // Client team: each source team member (matched to a destination user) with their role. Members already
+  // on the destination client are left exactly as they are, so edits made there are kept.
+  if (objects.clientTeam) {
+    try {
+      const norm = (s) => String(s || '').trim().toLowerCase();
+      const [s, d] = await Promise.all([tenantFetch('source', '/app/v1/clients/' + src.id), tenantFetch('dest', '/app/v1/clients/' + dst.id)]);
+      const teamOf = (r) => ((r?.client || r)?.account_team_members || []).filter((m) => m.is_active !== false);
+      const wanted = teamOf(s);
+      if (!wanted.length) bump('client team', 'skipped');
+      else {
+        const roles = await tenantList('dest', '/app/v1/account-team/roles');
+        const roleIds = new Map(roles.map((r) => [norm(r.role_label), r.account_team_member_role_id]));
+        const destUsers = await tenantUsers('dest');
+        const destUserById = new Map(destUsers.map((u) => [u.id, u]));
+        const destUserByEmail = new Map(destUsers.filter((u) => u.email).map((u) => [u.email, u.id]));
+        const have = new Set(teamOf(d).map((m) => norm(m.email)));
+        const expected = [];
+        for (const m of wanted) {
+          const email = norm(m.email);
+          const name = email || [m.first_name, m.last_name].filter(Boolean).join(' ') || 'A team member';
+          const userId = (email && (mapUserQuiet(null, email) || destUserByEmail.get(email))) || null;
+          if (!userId) { out.warnings.push('Client team — ' + name + ' has no matching destination user, so was not added.'); bump('client team', 'failed'); continue; }
+          const destEmail = destUserById.get(userId)?.email || email;
+          expected.push({ name, destEmail });
+          if (have.has(destEmail)) { bump('client team', 'skipped'); continue; }
+          const roleId = m.role ? roleIds.get(norm(m.role)) : null;
+          if (m.role && !roleId) out.warnings.push('Client team — role "' + m.role + '" does not exist in the destination, so ' + name + ' was added without a role.');
+          try {
+            await tenantFetch('dest', '/app/v1/clients/account-team', { method: 'PUT', body: { client_ids: [dst.id], members: [{ user_id: userId, ...(roleId ? { account_team_member_role_id: roleId } : {}) }] } });
+            bump('client team', 'created');
+          } catch (error) { bump('client team', 'failed'); out.errors.push('Client team (' + name + '): ' + error.message); }
+        }
+        // Read it back: anything that did not land is reported, not assumed.
+        const landed = new Set(teamOf(await tenantFetch('dest', '/app/v1/clients/' + dst.id)).map((m) => norm(m.email)));
+        for (const x of expected) if (!landed.has(x.destEmail)) out.errors.push('Client team: ' + x.name + ' was submitted but is not on the destination client.');
+      }
+    } catch (error) { bump('client team', 'failed'); out.errors.push('Client team: ' + error.message); }
   }
 
   // Goal → initiative links (both sides must have migrated).
