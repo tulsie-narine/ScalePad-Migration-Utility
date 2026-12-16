@@ -6,6 +6,8 @@
 window.MIGRATION_SOURCES = [
   {
     id: 'myitprocess',
+    product: 'scalepad-cs', // destination ScalePad product
+    task: 'migrate',
     name: 'MyITProcess',
     tagline: 'Templates, reviews and roadmaps into ScalePad CS',
     description: 'Create assessment templates from your review templates, then migrate each client’s Alignment reviews as assessments and Strategy recommendations as initiatives.',
@@ -19,6 +21,8 @@ window.MIGRATION_SOURCES = [
   },
   {
     id: 'propel',
+    product: 'scalepad-cs', // destination ScalePad product
+    task: 'migrate',
     name: 'Propel Your MSP',
     tagline: 'Templates, assessments and roadmaps into ScalePad CS',
     description: 'Create assessment and initiative templates from your Propel account, then migrate client assessments and roadmaps into ScalePad CS.',
@@ -31,6 +35,8 @@ window.MIGRATION_SOURCES = [
   },
   {
     id: 'strategyoverview',
+    product: 'scalepad-cs', // destination ScalePad product
+    task: 'migrate',
     name: 'Strategy Overview',
     tagline: 'Templates, reports and roadmaps into ScalePad CS',
     description: 'Create assessment templates from your strategy templates, then migrate each client’s latest assessments, IT Plan and initiatives into ScalePad CS.',
@@ -44,6 +50,8 @@ window.MIGRATION_SOURCES = [
   },
   {
     id: 'lifecycleinsights',
+    product: 'scalepad-cs', // destination ScalePad product
+    task: 'migrate',
     name: 'Lifecycle Insights',
     tagline: 'Compare with, and migrate into, ScalePad CS',
     description: 'A read-only report, per client, of what exists in Lifecycle Insights and whether it reached ScalePad CS, and a migration that creates it there: business reviews with notes, recommendations, contracts, asset type lifecycle, assessments with their templates, and Report Builder reports as deliverables.',
@@ -58,6 +66,8 @@ window.MIGRATION_SOURCES = [
   },
   {
     id: 'vciotoolbox',
+    product: 'scalepad-cs', // destination ScalePad product
+    task: 'migrate',
     name: 'vCIO Toolbox',
     tagline: 'vCIO planning and strategy into ScalePad CS',
     description: 'Capture vCIO planning, assessments, and client strategy data from vCIO Toolbox pages.',
@@ -70,6 +80,8 @@ window.MIGRATION_SOURCES = [
   },
   {
     id: 'connectwisecpq',
+    product: 'quoter', // destination ScalePad product
+    task: 'migrate',
     name: 'ConnectWise CPQ',
     tagline: 'Quote templates into Quoter',
     description: 'Move your ConnectWise CPQ quote templates into Quoter.',
@@ -83,6 +95,8 @@ window.MIGRATION_SOURCES = [
   },
   {
     id: 'vanta',
+    product: 'controlmap', // destination ScalePad product
+    task: 'migrate',
     name: 'Vanta',
     tagline: 'Compliance program into ControlMap',
     description: 'Move your Vanta controls, evidence and files, policies, risks and vendors into ControlMap.',
@@ -98,6 +112,8 @@ window.MIGRATION_SOURCES = [
   },
   {
     id: 'drata',
+    product: 'controlmap', // destination ScalePad product
+    task: 'migrate',
     name: 'Drata',
     tagline: 'Compliance program into ControlMap',
     description: 'Move your Drata controls (with readiness), policies with their text, evidence and files, risks and vendors into ControlMap.',
@@ -116,16 +132,27 @@ window.MIGRATION_SOURCES = [
 // Which ScalePad product a utility belongs to. Accents are the canonical product accents:
 // Lifecycle Manager = Atmosphere, ControlMap = Galaxy, Backup Radar = Radar, Quoter = Cosmos.
 // The list is ordered, and that order is the order the groups appear in.
+// `icon` is the product's official mark, as served by ScalePad (app.scalepad.com/i/graphic/product/...).
+// Quoter has no approved icon in this repository yet, so it shows a plain tile until one is added.
 window.SCALEPAD_PRODUCTS = [
-  { id: 'scalepad-cs', name: 'ScalePad CS', accent: '#489D7E' },
-  { id: 'controlmap', name: 'ControlMap', accent: '#683568' },
-  { id: 'quoter', name: 'Quoter', accent: '#B71E74' },
-  { id: 'backup-radar', name: 'Backup Radar', accent: '#226093' },
+  { id: 'scalepad-cs', name: 'ScalePad CS', accent: '#489D7E', icon: '../icons/scalepad-cs-icon.svg', tagline: 'Client success & account management' },
+  { id: 'controlmap', name: 'ControlMap', accent: '#683568', icon: '../icons/controlmap-icon.svg', tagline: 'Compliance & workstreams' },
+  { id: 'quoter', name: 'Quoter', accent: '#B71E74', icon: null, tagline: 'Quoting' },
+  { id: 'backup-radar', name: 'Backup Radar', accent: '#226093', icon: null, tagline: 'Backup monitoring' },
+];
+
+// The jobs an operator comes to do. Every source and utility names one; Welcome and the product pages group by them.
+window.CATALOG_TASKS = [
+  { id: 'migrate', name: 'Migrate from', start: 'Migrate from another platform', startSub: 'From MyITProcess, Vanta and more', icon: 'database' },
+  { id: 'tenant', name: 'Move between tenants', start: 'Move between tenants', startSub: 'Within ScalePad CS or ControlMap', icon: 'swap' },
+  { id: 'client-tools', name: 'Client tools', start: 'Manage client tools', startSub: 'Clean up, sync and PSA handoffs', icon: 'wrench' },
 ];
 
 window.SCALEPAD_UTILITIES = [
   {
     id: 'tenant-migration',
+    task: 'tenant',
+    shortName: 'Tenant migration', // as listed under its product
     product: 'scalepad-cs',
     name: 'ScalePad CS tenant migration',
     description: 'Copy account setup and client data from one ScalePad CS tenant into another.',
@@ -134,6 +161,7 @@ window.SCALEPAD_UTILITIES = [
   },
   {
     id: 'client-cleanup',
+    task: 'client-tools',
     product: 'scalepad-cs',
     name: 'Client clean up',
     description: 'Remove client data by record type, or your own templates and tags.',
@@ -143,6 +171,7 @@ window.SCALEPAD_UTILITIES = [
   },
   {
     id: 'template-responses',
+    task: 'client-tools',
     product: 'scalepad-cs',
     name: 'Template response types',
     description: 'Add a response type to an assessment template without losing its content or history.',
@@ -151,6 +180,7 @@ window.SCALEPAD_UTILITIES = [
   },
   {
     id: 'psa-send-to-am',
+    task: 'client-tools',
     product: 'scalepad-cs',
     name: 'Send to Account Manager',
     description: 'Set up a PSA ticket button that turns a ticket into a ScalePad CS task for the client’s account team.',
@@ -159,6 +189,8 @@ window.SCALEPAD_UTILITIES = [
   },
   {
     id: 'controlmap-tenant',
+    task: 'tenant',
+    shortName: 'Tenant migration', // as listed under its product
     product: 'controlmap',
     name: 'ControlMap tenant migration',
     description: 'Copy a client’s controls, policies, procedures, governance and assessment answers into another ControlMap tenant.',
@@ -167,6 +199,7 @@ window.SCALEPAD_UTILITIES = [
   },
   {
     id: 'controlmap-sync',
+    task: 'client-tools',
     product: 'controlmap',
     name: 'Workstream sync',
     description: 'Turn ControlMap risks and action items into initiatives on the client’s ScalePad CS roadmap.',

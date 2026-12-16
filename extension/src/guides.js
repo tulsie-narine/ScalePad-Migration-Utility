@@ -124,7 +124,7 @@ const GUIDES = {
       { t: 'Connect ScalePad CS', body: 'Paste your ScalePad API key below and click Save & Test. A green tick confirms the connection.', tip: 'No key yet? A ScalePad account admin can create one. It needs read and write access to ScalePad CS (Lifecycle Manager).' },
       { t: 'Choose the default assigned user', body: 'Migrated items keep their owner when a matching ScalePad user exists. This user is used only when there’s no match.' },
       { t: 'Allow source access when asked', body: 'The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.' },
-      { t: 'Arrange the sources (optional)', path: ['Home', 'Migrate from', 'Reorder'], body: 'Drag the sources or use the arrows. The order applies to the Apps list too and is saved in backups.' },
+      { t: 'Arrange the sources (optional)', path: ['Apps', 'Browse by source platform', 'Reorder'], body: 'Use the arrows to move a source. The order applies everywhere sources are listed and is saved in backups.' },
       { t: 'Show only your tools (optional)', path: ['Settings', 'Personalize'], body: 'Answer a few questions and the panel shows just the migrations and utilities you use. Show all, under any list, brings everything back for the session. The site you’re on always shows.' },
     ],
     warn: ['The API key is stored only in this browser profile and sent only to api.scalepad.com.'],

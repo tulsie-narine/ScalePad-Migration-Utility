@@ -402,61 +402,410 @@ function openUtilityById(id) {
   setView('utility');
 }
 
-// ---------- Apps switcher ----------
+// ---------- catalogue: one list of tools, opened the same way from everywhere ----------
+// Welcome, All apps, product pages, task pages, shortcuts and search all read catalogEntries()
+// and call entry.open(), so a tool behaves the same whichever way you reach it.
 
-function appRow({ iconEl, title, sub, subTone, chip, onClick, label }) {
-  return h('button', { class: 'nav-row' + (chip ? ' has-chip' : ''), type: 'button', onclick: onClick, 'aria-label': label || null },
-    iconEl, h('span', { class: 'nav-text' }, h('strong', { text: title }), sub ? h('small', { class: subTone || null, text: sub }) : ''),
-    chip || '', icon('chevron'));
+const TASKS = window.CATALOG_TASKS || [];
+const taskById = (id) => TASKS.find((t) => t.id === id) || null;
+const SHORTCUT_LIMIT = 6;
+
+function catalogEntries() {
+  const sources = orderedSources().map((s) => ({
+    key: 'source:' + s.id, kind: 'source', id: s.id, item: s, name: s.name, short: s.name,
+    product: s.product, task: s.task || 'migrate', status: s.status,
+    open: () => openSource(s.id),
+  }));
+  const utilities = UTILITIES.map((u) => ({
+    key: 'utility:' + u.id, kind: 'utility', id: u.id, item: u, name: u.name, short: u.shortName || u.name,
+    product: u.product, task: u.task || 'client-tools', status: u.status,
+    open: () => selectUtility(u),
+  }));
+  for (const e of [...sources, ...utilities]) {
+    const p = productById(e.product);
+    e.productName = p?.name || '';
+    e.words = [e.name, e.short, e.item.tagline, e.item.description, e.productName, taskById(e.task)?.name, taskById(e.task)?.start].join(' ').toLowerCase();
+  }
+  return [...sources, ...utilities];
+}
+const catalogEntry = (key) => catalogEntries().find((e) => e.key === key) || null;
+/** Personalization ("Make it yours") hides tools from lists; search and shortcuts still reach them. */
+function entryVisible(e) {
+  return e.kind === 'source' ? visibleSources([e.item]).length > 0 : visibleUtilities([e.item]).length > 0;
+}
+function matchesQuery(words, q) {
+  return q.split(/\s+/).filter(Boolean).every((term) => words.includes(term));
 }
 
-function renderApps() {
-  if (!state.appsSearch) state.appsSearch = '';
-  const q = state.appsSearch.trim().toLowerCase();
-  const hit = (...t) => !q || t.join(' ').toLowerCase().includes(q);
-  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search apps', 'aria-label': 'Search apps', value: state.appsSearch });
-  search.addEventListener('input', () => { state.appsSearch = search.value; renderApps(); const el = document.querySelector('#appsBody .search-field input'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
-  const blocks = [h('div', { class: 'search-field' }, icon('search'), search)];
-  const group = (name, rows) => { if (rows.length) blocks.push(h('h2', { class: 'apps-group', text: name }), h('div', { class: 'nav-list' }, ...rows)); };
+// ----- marks: official product icons, vendor logos for sources, line icons for actions -----
 
-  const runningIn = (id) => jobRunning(id) ? h('span', { class: 'chip chip-info', text: 'Running' }) : '';
-  const shownUtils = visibleUtilities(UTILITIES);
-  const placed = new Set();
-  for (const product of PRODUCTS) {
-    const mine = shownUtils.filter((u) => u.product === product.id && hit(u.name, u.description, product.name));
-    mine.forEach((u) => placed.add(u.id));
-    group(product.name, mine.map((u) => appRow({
-      iconEl: icon(u.icon), title: u.name, chip: runningIn(u.id) || (u.status !== 'ready' ? statusChip(u.status) : ''),
-      onClick: () => selectUtility(u),
-    })));
+function productMark(product) {
+  if (product?.icon) return h('span', { class: 'app-logo prod-mark' }, h('img', { src: product.icon, alt: '' }));
+  // No approved mark in the repository yet (Quoter): a plain neutral tile, never a made-up logo.
+  return h('span', { class: 'app-logo prod-mark is-plain', text: (product?.name || '?').slice(0, 1) });
+}
+function sourceMark(source) {
+  const logo = h('span', { class: 'app-logo src-mark' });
+  if (source.logoBg) logo.style.background = source.logoBg;
+  const img = h('img', { src: source.logo, alt: '' });
+  img.addEventListener('error', () => { img.remove(); logo.style.background = ''; logo.textContent = source.fallback; logo.classList.add('is-plain'); });
+  logo.appendChild(img);
+  return logo;
+}
+function lineMark(name) { return h('span', { class: 'app-logo line-mark' }, icon(name)); }
+function productTag(productId) {
+  const p = productById(productId);
+  if (!p) return '';
+  return h('span', { class: 'prod-tag' }, p.icon ? h('img', { src: p.icon, alt: '' }) : '', p.name);
+}
+
+// ----- rows -----
+
+function appRow({ iconEl, title, sub, subTone, chip, onClick, label, cls }) {
+  return h('button', { class: 'nav-row' + (chip ? ' has-chip' : '') + (cls ? ' ' + cls : ''), type: 'button', onclick: onClick, 'aria-label': label || null },
+    iconEl, h('span', { class: 'nav-text' }, typeof title === 'string' ? h('strong', { text: title }) : title, sub ? (typeof sub === 'string' ? h('small', { class: subTone || null, text: sub }) : sub) : ''),
+    chip || '', icon('chevron'));
+}
+const runningChip = (id) => jobRunning(id) ? h('span', { class: 'chip chip-info', text: 'Running' }) : '';
+function entryChip(e) {
+  return runningChip(e.id) || (e.status !== 'ready' ? statusChip(e.status) : '');
+}
+/** "Vanta → ControlMap": the source and where it goes. */
+function pairTitle(from, to) {
+  if (!to) return h('strong', { text: from });
+  // The arrow and destination stay together, so a narrow panel wraps before "→ ScalePad CS", never inside it.
+  return h('strong', { class: 'pair' }, from, ' ', h('span', { class: 'pair-to' }, h('span', { class: 'pair-arrow', 'aria-hidden': 'true' }, '→ '), h('span', { class: 'sr-only', text: 'to ' }), to));
+}
+
+/**
+ * One row for a catalogue entry. `context` says what the screen already tells the reader:
+ * 'product' (the product is the page), 'tenant' (the task is the page), or none (say both).
+ */
+function entryRow(e, context) {
+  const detected = e.kind === 'source' && detectedSource()?.id === e.id;
+  if (e.kind === 'source') {
+    return appRow({
+      iconEl: sourceMark(e.item),
+      title: context === 'product' ? e.name : pairTitle(e.name, e.productName),
+      sub: detected ? 'Open in this tab' : '', subTone: detected ? 'is-accent' : null,
+      chip: entryChip(e), onClick: e.open,
+    });
   }
-  group('Other', shownUtils.filter((u) => !placed.has(u.id) && !PRODUCTS.some((p) => p.id === u.product) && hit(u.name, u.description)).map((u) => appRow({ iconEl: icon(u.icon), title: u.name, onClick: () => selectUtility(u) })));
+  if (context === 'tenant') {
+    return appRow({ iconEl: productMark(productById(e.product)), title: e.productName, sub: e.short, chip: entryChip(e), onClick: e.open });
+  }
+  return appRow({
+    iconEl: lineMark(e.item.icon),
+    title: context === 'product' ? e.short : e.name,
+    sub: context === 'product' ? '' : h('small', {}, productTag(e.product)),
+    chip: entryChip(e), onClick: e.open,
+  });
+}
 
-  const detected = detectedSource()?.id;
-  group('Migrate from', visibleSources(orderedSources()).filter((s) => hit(s.name, s.description || '')).map((s) => {
-    const logo = h('span', { class: 'app-logo' }, h('img', { src: s.logo, alt: '' }));
-    if (s.logoBg) logo.style.background = s.logoBg;
-    return appRow({ iconEl: logo, title: s.name, sub: s.id === detected ? 'Open in this tab' : '', subTone: 'is-accent',
-      chip: s.status !== 'ready' ? statusChip(s.status) : '', onClick: () => openSource(s.id) });
-  }));
+// ----- shortcuts (Welcome) -----
 
-  const issues = (state.issues || []).filter((i) => i.severity !== 'info').length;
-  group('General', [
-    hit('welcome home') ? appRow({ iconEl: icon('home'), title: 'Welcome', onClick: () => setView('home') }) : '',
-    hit('migration issues') ? appRow({ iconEl: icon('issues'), title: 'Migration issues', sub: issues ? issues + ' to review' : 'Nothing to review', subTone: issues ? 'is-warn' : null, onClick: () => setView('issues') }) : '',
-    hit('settings connection api key') ? appRow({ iconEl: icon('gear'), title: 'Settings', sub: isConnected() ? 'Connected to ScalePad CS' : 'Connect ScalePad CS', subTone: isConnected() ? null : 'is-warn', onClick: () => setView('settings') }) : '',
-  ].filter(Boolean));
-  if (blocks.length === 1) blocks.push(h('p', { class: 'list-empty', text: 'No app matches “' + state.appsSearch + '”.' }));
-  blocks.push(experienceToggle(shownUtils.length, UTILITIES.length, renderApps));
+/** Saved shortcuts; else the tools picked in "Make it yours", in the saved source order; else recently opened. */
+function shortcutKeys() {
+  const all = catalogEntries();
+  const known = new Set(all.map((e) => e.key));
+  const saved = state.prefs?.shortcuts;
+  if (Array.isArray(saved)) return saved.filter((k) => known.has(k));
+  const exp = experience();
+  if (exp?.done && !exp.all) {
+    const picked = all.filter((e) => (e.kind === 'source' ? exp.sources : exp.utilities)?.includes(e.id)).map((e) => e.key);
+    if (picked.length) return picked.slice(0, SHORTCUT_LIMIT);
+  }
+  return (state.prefs?.recent || []).filter((k) => known.has(k)).slice(0, SHORTCUT_LIMIT);
+}
+async function setShortcuts(keys) {
+  state.prefs = { ...(state.prefs || {}), shortcuts: keys };
+  await savePrefs();
+  if (state.view === 'home') renderHome();
+  if (state.view === 'apps') renderApps();
+}
+/** Remember what was opened, for suggested shortcuts. */
+function noteRecent(key) {
+  const recent = [key, ...(state.prefs?.recent || []).filter((k) => k !== key)].slice(0, 12);
+  state.prefs = { ...(state.prefs || {}), recent };
+  savePrefs();
+}
+
+// ----- Apps navigation: full-panel drill-downs with a back stack -----
+// Screens: all · product:<id> · task:<id> · sources · shortcuts. Each screen keeps its own search and
+// scroll, so Back lands where you were. A stack that starts with '@home' returns to Welcome.
+
+function appsState() {
+  if (!state.apps) state.apps = { screen: 'all', stack: [], q: {}, reorder: false };
+  return state.apps;
+}
+function appsShow(screen, stack) {
+  const a = appsState();
+  if (state.view === 'apps' && shell.screenKey) state.viewScroll[shell.screenKey] = $('main').scrollTop;
+  a.screen = screen;
+  a.stack = stack;
+  if (state.view !== 'apps') { setView('apps'); return; }
+  clearActionBar();
+  renderApps();
+  shell.screenKey = scrollKey();
+  $('main').scrollTop = state.viewScroll[shell.screenKey] || 0;
+  try { chrome.storage.session?.set({ [LAST_VIEW_KEY]: { view: 'apps', sourceId: state.sourceId } }); } catch (_e) { /* optional */ }
+}
+/** Open an Apps screen afresh: from the header (All apps) or from Welcome (Back returns there). */
+function appsOpen(screen = 'all', { fromHome = false } = {}) {
+  state.viewScroll = state.viewScroll || {};
+  delete state.viewScroll['apps:' + screen];
+  appsShow(screen, fromHome ? ['@home'] : []);
+  focusScreenHeading();
+}
+function appsGo(screen) {
+  const a = appsState();
+  delete state.viewScroll['apps:' + screen];
+  appsShow(screen, [...a.stack, a.screen]);
+  focusScreenHeading();
+}
+function appsBack() {
+  const a = appsState();
+  const prev = a.stack[a.stack.length - 1];
+  if (!prev || prev === '@home') { if (prev) { a.stack = []; a.screen = 'all'; } setView('home'); return; }
+  appsShow(prev, a.stack.slice(0, -1));
+}
+function focusScreenHeading() {
+  setTimeout(() => document.querySelector('.view.is-visible h1')?.focus({ preventScroll: true }), 0);
+}
+function appsScreenTitle(screen) {
+  if (!screen || screen === '@home') return 'Welcome';
+  if (screen === 'all') return 'All apps';
+  if (screen === 'sources') return 'Source platforms';
+  if (screen === 'shortcuts') return 'Edit shortcuts';
+  if (screen.startsWith('product:')) return productById(screen.slice(8))?.name || 'Product';
+  if (screen.startsWith('task:')) return taskById(screen.slice(5))?.start || 'Task';
+  return 'Apps';
+}
+
+function appsSearch(screen, placeholder) {
+  const a = appsState();
+  return searchBox(a.q[screen] || '', placeholder, (v) => { a.q[screen] = v; renderApps(); }, 'apps-' + screen);
+}
+function screenHead(title, sub, { mark } = {}) {
+  const a = appsState();
+  const back = a.stack.length
+    ? h('button', { class: 'back-link', type: 'button', onclick: appsBack }, icon('back'), appsScreenTitle(a.stack[a.stack.length - 1]))
+    : '';
+  return h('div', { class: 'screen-head' + (mark ? ' has-mark' : '') }, back,
+    h('div', { class: 'screen-head-row' }, mark || '',
+      h('div', {}, h('h1', { id: 'appsHeading', tabindex: '-1', text: title }), sub ? h('p', { class: 'screen-sub', text: sub }) : '')));
+}
+const listSection = (title, rows, extra) => rows.length
+  ? [h('div', { class: 'list-head' }, h('h2', { text: title }), extra || ''), h('div', { class: 'nav-list is-compact' }, ...rows)]
+  : [];
+
+function renderApps() {
+  const a = appsState();
+  const screen = a.screen;
+  let blocks;
+  if (screen.startsWith('product:')) blocks = renderAppsProduct(screen.slice(8));
+  else if (screen === 'task:tenant' || screen === 'task:client-tools') blocks = renderAppsTask(screen.slice(5));
+  else if (screen === 'task:migrate' || screen === 'sources') blocks = renderAppsSources(screen);
+  else if (screen === 'shortcuts') blocks = renderAppsShortcuts();
+  else blocks = renderAppsAll();
+  $('appsBtn')?.classList.toggle('is-active', state.view === 'apps' && a.stack[0] !== '@home');
+  $('appsBody').replaceChildren(...blocks.filter(Boolean));
+}
+/** Old name kept for callers (personalize). */
+function renderUtilities() { if (state.view === 'apps') renderApps(); }
+
+function issueCount() { return (state.issues || []).filter((i) => i.severity !== 'info').length; }
+
+function renderAppsAll() {
+  const q = (appsState().q.all || '').trim().toLowerCase();
+  const blocks = [screenHead('All apps'), appsSearch('all', 'Search by tool, source or task')];
+  if (q) {
+    // The whole catalogue, whatever "Make it yours" hides.
+    const rows = [];
+    for (const p of PRODUCTS) if (catalogEntries().some((e) => e.product === p.id) && matchesQuery((p.name + ' ' + p.tagline).toLowerCase(), q)) {
+      rows.push(appRow({ iconEl: productMark(p), title: p.name, sub: p.tagline, onClick: () => appsGo('product:' + p.id) }));
+    }
+    for (const t of TASKS) if (matchesQuery((t.name + ' ' + t.start).toLowerCase(), q)) {
+      rows.push(appRow({ iconEl: lineMark(t.icon), title: t.start, sub: t.startSub, onClick: () => appsGo('task:' + t.id) }));
+    }
+    for (const e of catalogEntries()) if (matchesQuery(e.words, q)) rows.push(entryRow(e));
+    const general = [
+      ['migration issues review errors', () => appRow({ iconEl: lineMark('issues'), title: 'Migration issues', sub: issueCount() ? issueCount() + ' need attention' : 'Nothing to review', subTone: issueCount() ? 'is-warn' : null, onClick: () => setView('issues') })],
+      ['settings connection api key user', () => appRow({ iconEl: lineMark('gear'), title: 'Settings', sub: isConnected() ? 'Connected to ScalePad CS' : 'Connect ScalePad CS', subTone: isConnected() ? null : 'is-warn', onClick: () => openSettings() })],
+    ];
+    for (const [words, row] of general) if (matchesQuery(words, q)) rows.push(row());
+    blocks.push(rows.length
+      ? h('p', { class: 'result-count', 'aria-live': 'polite', text: rows.length + (rows.length === 1 ? ' result' : ' results') })
+      : h('p', { class: 'list-empty', 'aria-live': 'polite', text: 'Nothing matches “' + appsState().q.all.trim() + '”.' }));
+    if (rows.length) blocks.push(h('div', { class: 'nav-list is-compact' }, ...rows));
+    return blocks;
+  }
+  const products = PRODUCTS.filter((p) => catalogEntries().some((e) => e.product === p.id));
+  blocks.push(...listSection('Products', products.map((p) => appRow({ iconEl: productMark(p), title: p.name, sub: p.tagline, onClick: () => appsGo('product:' + p.id) }))));
+  blocks.push(h('button', { class: 'text-link', type: 'button', onclick: () => appsGo('sources') }, icon('layers'), 'Browse by source platform', icon('chevron')));
+  const n = issueCount();
+  blocks.push(...listSection('General', [
+    appRow({ iconEl: lineMark('issues'), title: 'Migration issues', sub: n ? n + ' need attention' : 'Nothing to review', subTone: n ? 'is-warn' : null, onClick: () => setView('issues') }),
+  ]));
   const conn = state.conn.status;
   blocks.push(h('div', { class: 'apps-foot' },
     h('span', { class: 'conn' + (conn === 'ok' ? ' ok' : conn === 'bad' || conn === 'none' ? ' bad' : '') }, h('span', { class: 'conn-dot' }),
       { unknown: 'Checking connection…', checking: 'Checking connection…', none: 'ScalePad CS not connected', ok: 'Connected to ScalePad CS', bad: 'Connection failed' }[conn]),
     h('span', { text: 'v' + chrome.runtime.getManifest().version })));
-  $('appsBody').replaceChildren(...blocks);
+  return blocks;
 }
-/** Old name kept for callers (personalize). */
-function renderUtilities() { if (state.view === 'apps') renderApps(); }
+
+function renderAppsProduct(productId) {
+  const p = productById(productId);
+  if (!p) return renderAppsAll();
+  const mine = catalogEntries().filter((e) => e.product === productId);
+  const shown = mine.filter(entryVisible);
+  const blocks = [screenHead(p.name, p.tagline, { mark: productMark(p) })];
+  for (const t of TASKS) {
+    blocks.push(...listSection(t.name, shown.filter((e) => e.task === t.id).map((e) => entryRow(e, 'product'))));
+  }
+  if (!shown.length) blocks.push(h('p', { class: 'list-empty', text: 'You hid this product’s tools.' }));
+  blocks.push(experienceToggle(shown.length, mine.length, renderApps));
+  return blocks;
+}
+
+function renderAppsTask(taskId) {
+  const t = taskById(taskId);
+  const all = catalogEntries().filter((e) => e.task === taskId);
+  const shown = all.filter(entryVisible);
+  const blocks = [screenHead(t.start, t.startSub)];
+  if (taskId === 'tenant') {
+    blocks.push(h('div', { class: 'nav-list is-compact', role: 'group', 'aria-label': 'Choose a product' }, ...shown.map((e) => entryRow(e, 'tenant'))));
+  } else {
+    // Grouped by product, so the destination reads once per group and beside each tool.
+    blocks.push(h('div', { class: 'nav-list is-compact' }, ...shown.map((e) => entryRow(e))));
+  }
+  if (!shown.length) blocks.push(h('p', { class: 'list-empty', text: 'You hid these tools.' }));
+  blocks.push(experienceToggle(shown.length, all.length, renderApps));
+  return blocks;
+}
+
+/** Migrate from another platform / Browse by source platform: a searchable list, destination on each row. */
+function renderAppsSources(screen) {
+  const a = appsState();
+  const q = (a.q[screen] || '').trim().toLowerCase();
+  const all = catalogEntries().filter((e) => e.kind === 'source');
+  const reordering = a.reorder && !q;
+  const shown = reordering ? all : all.filter((e) => q ? matchesQuery(e.words, q) : entryVisible(e));
+  const blocks = [screenHead(screen === 'sources' ? 'Source platforms' : 'Migrate from another platform',
+    screen === 'sources' ? 'Every platform you can migrate from, and where its data goes.' : 'Pick where your data is coming from.')];
+  blocks.push(appsSearch(screen, 'Search sources or destinations'));
+  const head = h('div', { class: 'list-head' }, h('h2', { text: reordering ? 'Reorder sources' : q ? shown.length + (shown.length === 1 ? ' source' : ' sources') : 'Sources' }),
+    q ? '' : h('span', { class: 'reorder-actions' },
+      reordering && state.prefs?.sourceOrder?.length ? h('button', { class: 'link-btn', type: 'button', onclick: () => setSourceOrder([]) }, 'Reset') : '',
+      h('button', { class: 'link-btn', type: 'button', 'aria-pressed': String(reordering), onclick: () => { a.reorder = !reordering; renderApps(); } }, reordering ? 'Done' : 'Reorder')));
+  blocks.push(head);
+  if (reordering) {
+    blocks.push(h('div', { class: 'nav-list is-compact' }, ...shown.map((e, i) => h('div', { class: 'nav-row is-static has-chip' },
+      sourceMark(e.item), h('span', { class: 'nav-text' }, pairTitle(e.name, e.productName)),
+      h('span', { class: 'reorder-btns' },
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Move ' + e.name + ' up', disabled: i === 0, dataset: { move: e.id, dir: 'up' }, onclick: () => moveSource(e.id, -1) }, '↑'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Move ' + e.name + ' down', disabled: i === shown.length - 1, dataset: { move: e.id, dir: 'down' }, onclick: () => moveSource(e.id, 1) }, '↓')),
+      ''))));
+    blocks.push(h('p', { class: 'field-help', text: 'The order is saved in this browser and included in backups.' }));
+    return blocks;
+  }
+  blocks.push(shown.length ? h('div', { class: 'nav-list is-compact' }, ...shown.map((e) => entryRow(e)))
+    : h('p', { class: 'list-empty', text: 'No source matches “' + (a.q[screen] || '').trim() + '”.' }));
+  if (!q) blocks.push(experienceToggle(shown.length, all.length, renderApps));
+  return blocks;
+}
+
+function renderAppsShortcuts() {
+  const keys = shortcutKeys();
+  const pinned = keys.map(catalogEntry).filter(Boolean);
+  const save = (next) => setShortcuts(next);
+  const blocks = [screenHead('Edit shortcuts', 'Pick up to ' + SHORTCUT_LIMIT + ' tools for Welcome. They show in this order.')];
+  blocks.push(h('div', { class: 'list-head' }, h('h2', { text: 'On Welcome' }), h('span', { text: pinned.length + ' of ' + SHORTCUT_LIMIT })));
+  blocks.push(pinned.length
+    ? h('div', { class: 'nav-list is-compact' }, ...pinned.map((e, i) => h('div', { class: 'nav-row is-static has-chip' },
+      e.kind === 'source' ? sourceMark(e.item) : lineMark(e.item.icon),
+      h('span', { class: 'nav-text' }, h('strong', { text: e.name })),
+      h('span', { class: 'reorder-btns' },
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Move ' + e.name + ' up', disabled: i === 0, dataset: { sc: e.key, dir: 'up' }, onclick: () => { const k = [...keys]; k.splice(i - 1, 0, k.splice(i, 1)[0]); save(k).then(() => document.querySelector('[data-sc="' + e.key + '"][data-dir="up"]')?.focus()); } }, '↑'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Move ' + e.name + ' down', disabled: i === pinned.length - 1, dataset: { sc: e.key, dir: 'down' }, onclick: () => { const k = [...keys]; k.splice(i + 1, 0, k.splice(i, 1)[0]); save(k).then(() => document.querySelector('[data-sc="' + e.key + '"][data-dir="down"]')?.focus()); } }, '↓'),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove ' + e.name + ' from shortcuts', 'data-tip': 'Remove', onclick: () => save(keys.filter((k) => k !== e.key)) }, icon('close'))),
+      ''))) : h('p', { class: 'list-empty', text: 'No shortcuts yet. Add tools below.' }));
+  const rest = catalogEntries().filter((e) => !keys.includes(e.key));
+  const full = keys.length >= SHORTCUT_LIMIT;
+  blocks.push(...listSection('Add a shortcut', rest.map((e) => h('div', { class: 'nav-row is-static has-chip' },
+    e.kind === 'source' ? sourceMark(e.item) : lineMark(e.item.icon),
+    h('span', { class: 'nav-text' }, h('strong', { text: e.name }), h('small', {}, productTag(e.product))),
+    h('button', { class: 'btn btn-secondary btn-sm', type: 'button', disabled: full, 'aria-label': 'Add ' + e.name + ' to shortcuts', onclick: () => save([...keys, e.key]) }, 'Add'),
+    ''))));
+  if (Array.isArray(state.prefs?.shortcuts)) {
+    blocks.push(h('button', { class: 'link-btn reset-link', type: 'button', onclick: async () => { const { shortcuts, ...rest2 } = state.prefs; state.prefs = rest2; await savePrefs(); renderApps(); } }, 'Reset to suggested shortcuts'));
+  }
+  return blocks;
+}
+
+// ---------- Settings, from anywhere ----------
+
+/** Open Settings and remember where you were, so its Back link returns there with filters and scroll intact. */
+function openSettings({ focus } = {}) {
+  if (state.view !== 'settings') state.settingsBack = { view: state.view, sourceId: state.sourceId, utilityId: state.utilityId, title: currentScreenName() };
+  setView('settings');
+  if (focus) setTimeout(() => { const el = $(focus); if (el && !el.disabled) el.focus(); else document.querySelector('#settingsView h1')?.focus(); }, 0);
+}
+function currentScreenName() {
+  if (state.view === 'home') return 'Welcome';
+  if (state.view === 'apps') return appsScreenTitle(appsState().screen);
+  if (state.view === 'issues') return 'Migration issues';
+  if (state.view === 'source') return sourceById(state.sourceId)?.name || 'Back';
+  if (state.view === 'utility') {
+    const u = utilityById(state.utilityId);
+    return u?.id === 'tenant-migration' && state.tenant?.screen && state.tenant.screen !== 'main' ? tenantScreenTitle(state.tenant.screen) : (u?.name || 'Back');
+  }
+  return 'Back';
+}
+function renderSettingsBack() {
+  const back = state.settingsBack;
+  const slot = $('settingsBack');
+  if (!slot) return;
+  slot.replaceChildren(back && back.view !== 'settings'
+    ? h('button', { class: 'back-link', type: 'button', onclick: () => { state.settingsBack = null; if (back.utilityId) state.utilityId = back.utilityId; setView(back.view, { sourceId: back.sourceId }); } }, icon('back'), back.title)
+    : '');
+}
+
+// ---------- Welcome: Migration workspace ----------
+
+function renderHome() {
+  const status = state.conn.status;
+  const checking = status === 'checking' || status === 'unknown';
+  const connLine = h('div', { class: 'conn-line' },
+    h('span', { class: 'conn' + (status === 'ok' ? ' ok' : status === 'bad' || status === 'none' ? ' bad' : '') }, h('span', { class: 'conn-dot' }),
+      checking ? 'Checking connection…' : status === 'ok' ? 'Connected to ScalePad CS' : status === 'bad' ? 'ScalePad CS connection failed' : 'ScalePad CS not connected'),
+    !checking && status !== 'ok'
+      ? h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: () => openSettings({ focus: 'apiKeyInput' }) }, 'Connect ScalePad CS')
+      : status === 'ok' && !state.config.evaluateUserId
+        ? h('button', { class: 'link-btn', type: 'button', onclick: () => openSettings({ focus: 'evaluatorSelect' }) }, 'Choose a default user')
+        : '');
+
+  const blocks = [
+    h('div', { class: 'home-head' }, h('h1', { id: 'homeHeading', tabindex: '-1', text: 'Migration workspace' }), connLine),
+    ...listSection('Start a task', TASKS.map((t) => appRow({ iconEl: lineMark(t.icon), title: t.start, sub: t.startSub, onClick: () => appsOpen('task:' + t.id, { fromHome: true }) }))),
+  ];
+
+  const shortcuts = shortcutKeys().map(catalogEntry).filter(Boolean);
+  const edit = h('button', { class: 'link-btn', type: 'button', 'aria-label': 'Edit shortcuts', onclick: () => appsOpen('shortcuts', { fromHome: true }) }, 'Edit');
+  if (shortcuts.length) blocks.push(...listSection('Your shortcuts', shortcuts.map((e) => entryRow(e)), edit));
+  else blocks.push(h('div', { class: 'list-head' }, h('h2', { text: 'Your shortcuts' }), edit),
+    h('p', { class: 'hint-card', text: 'Tools you open often show here. Choose Edit to pick your own.' }));
+
+  const n = issueCount();
+  if (n) {
+    blocks.push(h('div', { class: 'nav-list is-compact home-issues' }, appRow({
+      iconEl: lineMark('issues'), title: 'Migration issues', sub: n + (n === 1 ? ' needs' : ' need') + ' attention', subTone: 'is-warn',
+      chip: h('span', { class: 'chip chip-warn', text: String(n > 99 ? '99+' : n) }), onClick: () => setView('issues'),
+    })));
+  }
+  $('homeBody').replaceChildren(...blocks);
+}
 
 function helpTopic() {
   if (state.view === 'utility' && GUIDE_TOPICS[state.utilityId]) return state.utilityId;
@@ -501,6 +850,7 @@ function isConnected() {
 function scrollKey() {
   if (state.view === 'utility') return 'utility:' + state.utilityId + (state.utilityId === 'tenant-migration' && state.tenant ? ':' + state.tenant.screen : '');
   if (state.view === 'source') return 'source:' + state.sourceId;
+  if (state.view === 'apps') return 'apps:' + appsState().screen;
   return state.view;
 }
 
@@ -513,7 +863,8 @@ function setView(view, { sourceId } = {}) {
   if (leaving) state.viewScroll[leaving] = $('main').scrollTop;
   state.view = view;
   const ctx = document.querySelector('.context-bar');
-  if (ctx) ctx.hidden = view !== 'home' && view !== 'source';
+  // Active-tab detection belongs to the workflows that read the tab, so Welcome stays clean.
+  if (ctx) ctx.hidden = view !== 'source';
   $('appsBtn')?.classList.toggle('is-active', view === 'apps');
   if (view === 'source') state.sourceId = sourceId || state.sourceId;
   for (const section of document.querySelectorAll('.view')) {
@@ -536,7 +887,7 @@ function setView(view, { sourceId } = {}) {
   if (view === 'apps') renderApps();
   if (view === 'utility') renderUtility();
   if (view === 'issues') renderIssues();
-  if (view === 'settings') renderSettings();
+  if (view === 'settings') { renderSettings(); renderSettingsBack(); }
   shell.screenKey = scrollKey();
   $('main').scrollTop = state.viewScroll[shell.screenKey] || 0;
   try { chrome.storage.session?.set({ [LAST_VIEW_KEY]: { view, sourceId: state.sourceId } }); } catch (_e) { /* optional */ }
@@ -580,23 +931,6 @@ function renderFooter() {
   if (state.view === 'apps') renderApps();
 }
 
-// ---------- home ----------
-
-function renderHome() {
-  const detected = detectedSource();
-
-  // Setup: only surface what's missing, as one compact banner.
-  const missing = [];
-  if (!isConnected() && state.conn.status !== 'checking' && state.conn.status !== 'unknown') missing.push('connect ScalePad CS');
-  if (isConnected() && !state.config.evaluateUserId) missing.push('choose an evaluating user');
-  $('setupSteps').replaceChildren(missing.length
-    ? h('div', { class: 'callout callout-warn setup-banner' }, icon('alert'),
-      h('div', {}, h('strong', { text: 'Finish setup: ' }), missing.join(' and ') + '.'),
-      h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => setView('settings') }, 'Settings'))
-    : '');
-
-  renderSourceCards(detected);
-}
 
 // ----- source order (a per-browser preference, included in backups) -----
 
@@ -639,6 +973,7 @@ function moveSource(id, delta) {
 }
 
 function renderSourceCards(detected) {
+  if (!$('sourceCards')) { if (state.view === 'apps') renderApps(); return; } // source lists now live in Apps
   const reordering = !!state.reordering;
   const all = orderedSources();
   // Reordering always shows every source; otherwise only the ones the user picked (if any).
@@ -863,6 +1198,7 @@ function renderIssuesBadge() {
   badge.textContent = list.length > 99 ? '99+' : String(list.length);
   badge.classList.toggle('is-error', errors > 0);
   $('appsBtn').setAttribute('aria-label', list.length ? 'Apps (' + list.length + ' migration issue' + (list.length === 1 ? '' : 's') + ' to review)' : 'Apps');
+  if (state.view === 'home' && $('homeBody')) renderHome();
 }
 
 function goToIssue(area, where) {
@@ -968,6 +1304,7 @@ async function selectUtility(utility) {
   }
   state.utilityId = utility.id;
   setView('utility');
+  noteRecent('utility:' + utility.id);
   await recordEvent('Opened utility', utility.name);
 }
 
@@ -3282,6 +3619,7 @@ async function openSource(sourceId) {
   const source = sourceById(sourceId);
   if (!source) return;
   setView('source', { sourceId });
+  noteRecent('source:' + source.id);
   await recordEvent('Opened source', source.name);
   if (ENGINES[source.id]) { useEngine(source.id); await loadPropelList(); }
 }
@@ -3631,7 +3969,7 @@ function connectCallout() {
     h('div', {},
       h('strong', { text: 'Connect ScalePad CS first. ' }),
       'Migrations need a verified API key.',
-      h('div', {}, h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => setView('settings') }, 'Open Settings')),
+      h('div', {}, h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => openSettings() }, 'Open Settings')),
     ));
 }
 
@@ -5127,7 +5465,9 @@ for (const button of document.querySelectorAll('[data-go]')) {
   button.addEventListener('click', () => setView(button.dataset.go));
 }
 $('homeLogoBtn').addEventListener('click', () => setView('home'));
+$('appsBtn').addEventListener('click', () => appsOpen('all'));
 $('helpBtn').addEventListener('click', () => openHelp(helpTopic()));
+$('settingsBtn').addEventListener('click', () => openSettings());
 $('refreshContextBtn').addEventListener('click', () => refreshContext());
 
 chrome.runtime.onMessage.addListener((message) => {

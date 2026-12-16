@@ -98,15 +98,16 @@ The **ScalePad Migration Utility** now appears in your extensions list.
 
 <img src="docs/images/settings.png" alt="Settings" width="300" align="right">
 
-Open **Apps** (top right of the panel), then **Settings** under *General*.
+Click the **Settings** gear (top right of the panel, beside **Help**). It opens from any screen, and its **Back** link returns you to where you were, with filters and scroll kept. On **Migration workspace** (the welcome screen), **Connect ScalePad CS** opens it at the API key.
 
 1. **Connect ScalePad CS.** Paste your ScalePad API key and click **Save & Test**. A green tick confirms the connection.
    - Don't have a key? An account admin can create one in ScalePad. It needs read and write access to Lifecycle Manager (ScalePad CS).
    - The key is stored only in this browser and is sent only to `api.scalepad.com`.
 2. **Choose the default assigned user.** Each migrated item keeps its owner when a matching ScalePad user exists (page migrations match by full name; tenant migrations by email, then name). This user is used only when there is no match.
 3. **Allow source access.** The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.
-4. **Arrange the sources (optional).** On the home screen, click **Reorder** next to *Migrate from*, then drag the sources or use the arrows. The order is saved in this browser, applies to the Apps list too, and is included in backups. **Reset** restores the default order.
+4. **Arrange the sources (optional).** Open **Apps › Browse by source platform** (or **Migrate from another platform** on the welcome screen), click **Reorder**, then use the arrows. The order is saved in this browser, applies everywhere sources are listed, and is included in backups. **Reset** restores the default order.
 5. **Show only your tools (optional).** The first time the panel opens, **Make it yours** asks what you work with and shows just those migrations and utilities. **Skip, show everything** keeps every tool. Change it any time in **Settings › Personalize**; **Show all** under any list brings everything back for the session, and the site you're on always shows. Your picks are saved in backups.
+6. **Pick your shortcuts (optional).** **Your shortcuts** on the welcome screen starts with the tools you picked in *Make it yours* (or those you opened recently). Click **Edit** to choose up to six and set their order.
 
 <br clear="right">
 
@@ -333,7 +334,7 @@ Their pages show how the migration will work. The full migration isn't built yet
 
 <img src="docs/images/utilities.png" alt="ScalePad utilities" width="300" align="right">
 
-Open them from **ScalePad utilities** on the home screen, or from **Apps** at the top of the panel. They are grouped by the ScalePad product they act on, each with that product's accent colour — ScalePad CS in Atmosphere green, ControlMap in Galaxy purple.
+Open them from **Start a task** on the welcome screen (*Move between tenants* or *Manage client tools*), or from **Apps** at the top of the panel, where every tool is grouped by the ScalePad product it works in: open a product to see its tools as *Migrate from*, *Move between tenants* and *Client tools*. **Search by tool, source or task** at the top of Apps searches the whole catalogue, so typing *Vanta* finds *Vanta → ControlMap* straight away.
 
 > **Adding one:** give it a `product` in `extension/src/sources.js` matching an id in `SCALEPAD_PRODUCTS`, and it appears under that heading with the right accent. Products with no utilities draw no heading, and anything untagged falls under **Other**.
 

@@ -13,8 +13,9 @@
         <img src="../icons/scalepad-logo.svg" alt="ScalePad" />
       </button>
       <div class="header-actions">
-        <button id="appsBtn" class="hdr-btn" type="button" data-go="apps" aria-label="Apps"><svg><use href="#i-apps"/></svg><span>Apps</span><span id="issuesBadge" class="issues-badge" hidden></span></button>
-        <button id="helpBtn" class="icon-btn hdr-help" type="button" aria-label="Help and setup guides" data-tip="Help"><svg><use href="#i-help"/></svg></button>
+        <button id="appsBtn" class="hdr-btn" type="button" aria-label="Apps"><svg><use href="#i-apps"/></svg><span>Apps</span><span id="issuesBadge" class="issues-badge" hidden></span></button>
+        <button id="helpBtn" class="hdr-btn is-narrow-icon" type="button" aria-label="Help and setup guides" data-tip="Help"><svg><use href="#i-help"/></svg><span class="hdr-label">Help</span></button>
+        <button id="settingsBtn" class="hdr-btn is-narrow-icon" type="button" aria-label="Settings" data-tip="Settings"><svg><use href="#i-gear"/></svg><span class="hdr-label">Settings</span></button>
       </div>
     </header>
 
@@ -31,25 +32,7 @@
     <main id="main" class="main" tabindex="-1">
         <!-- HOME / WELCOME -->
         <section id="homeView" class="view is-visible" aria-labelledby="homeHeading">
-          <div class="hero">
-            <h1 id="homeHeading">Welcome to the Migration Utility</h1>
-            <p>Migrate into ScalePad from other platforms, then clean up and connect your tools.</p>
-          </div>
-
-          <div id="setupSteps" class="setup-steps" aria-label="Setup progress"></div>
-
-          <section aria-labelledby="sourcesHeading">
-            <div class="section-head">
-              <h2 id="sourcesHeading">Migrate from</h2>
-            </div>
-            <div id="sourceCards" class="source-cards"></div>
-          </section>
-
-          <button class="util-link" type="button" data-go="utilities">
-            <span class="util-link-icon"><svg><use href="#i-tools"/></svg></span>
-            <span><strong>ScalePad utilities</strong><small>Tenant migrations, clean up, PSA setup and more</small></span>
-            <svg class="chev"><use href="#i-chevron"/></svg>
-          </button>
+          <div id="homeBody"></div>
         </section>
 
         <!-- SOURCE DETAIL -->
@@ -59,7 +42,6 @@
 
         <!-- APPS (switcher: sources, utilities, settings) -->
         <section id="appsView" class="view" aria-labelledby="appsHeading">
-          <div class="page-head"><h1 id="appsHeading">Apps</h1></div>
           <div id="appsBody"></div>
         </section>
 
@@ -80,9 +62,10 @@
 
         <!-- SETTINGS -->
         <section id="settingsView" class="view" aria-labelledby="settingsHeading">
+          <div id="settingsBack"></div>
           <div class="page-head">
             <span class="eyebrow">Configuration</span>
-            <h1 id="settingsHeading">Settings</h1>
+            <h1 id="settingsHeading" tabindex="-1">Settings</h1>
             <p>Connect ScalePad CS and confirm prerequisites before you start a migration.</p>
           </div>
           <div id="settingsBody"></div>
@@ -143,6 +126,8 @@
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
       <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><path d="m6 6 2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
       <symbol id="i-network" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5 6.5 17M12 11.5l5.5 5.5"/></symbol>
+      <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13"/><path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></symbol>
+      <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></symbol>
       <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></symbol>
     </defs>
   </svg>
