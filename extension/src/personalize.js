@@ -46,7 +46,7 @@ async function saveExperience(exp) {
   await savePrefs();
   renderRail();
   if (state.view === 'home') renderHome();
-  if (state.view === 'utilities') renderUtilities();
+  if (state.view === 'apps') renderApps();
   if (state.view === 'settings') renderSettings();
 }
 

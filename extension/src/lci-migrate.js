@@ -66,6 +66,14 @@ async function lcimStart() {
   if (!jobs.length) { showToast('Pick at least one client with a ScalePad CS destination.'); return; }
   const types = [...m.types];
   const objects = Object.fromEntries(types.map((t) => [t, true]));
+  if (!startJob('lci-migrate', {
+    title: 'Lifecycle Insights migration',
+    read: () => ({ running: !!m.run?.running, done: m.run?.done || 0, total: m.run?.total || 0,
+      status: m.run?.running ? 'Client ' + Math.min(m.run.done + 1, m.run.total) + ' of ' + m.run.total + (m.run.current ? ' · ' + m.run.current.replace(/…$/, '') : '')
+        : 'Finished · ' + (m.run?.done || 0) + ' of ' + (m.run?.total || 0) + ' clients' }),
+    openDetails: () => { s.mode = 'migrate'; openSource('lifecycleinsights'); },
+    isOpen: () => state.view === 'source' && state.sourceId === 'lifecycleinsights' && (s.mode || 'migrate') === 'migrate',
+  })) return;
   m.run = { running: true, stop: false, done: 0, total: jobs.length, current: '' };
   rerenderLcir();
   for (const job of jobs) {

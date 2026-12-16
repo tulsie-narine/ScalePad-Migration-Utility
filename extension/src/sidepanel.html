@@ -9,28 +9,26 @@
 <body>
   <div class="app-shell">
     <header class="app-header">
-      <button id="homeLogoBtn" class="brand" type="button" aria-label="Go to welcome screen">
+      <button id="homeLogoBtn" class="brand" type="button" aria-label="ScalePad Migration Utility: go to the welcome screen">
         <img src="../icons/scalepad-logo.svg" alt="ScalePad" />
-        <span class="brand-sub">Migration Utility</span>
       </button>
       <div class="header-actions">
-        <button id="issuesBtn" class="icon-btn issues-btn" type="button" aria-label="Migration issues" data-tip="Migration issues"><svg><use href="#i-issues"/></svg><span id="issuesBadge" class="issues-badge" hidden></span></button>
-        <button id="refreshContextBtn" class="icon-btn" type="button" aria-label="Refresh active page" data-tip="Refresh page"><svg><use href="#i-refresh"/></svg></button>
+        <button id="appsBtn" class="hdr-btn" type="button" data-go="apps" aria-label="Apps"><svg><use href="#i-apps"/></svg><span>Apps</span><span id="issuesBadge" class="issues-badge" hidden></span></button>
+        <button id="helpBtn" class="icon-btn hdr-help" type="button" aria-label="Help and setup guides" data-tip="Help"><svg><use href="#i-help"/></svg></button>
       </div>
     </header>
 
-    <div class="context-bar" aria-live="polite">
+    <div class="context-bar" aria-live="polite" hidden>
       <span id="ctxLogo" class="ctx-logo"><svg><use href="#i-globe"/></svg></span>
       <div class="ctx-copy">
         <strong id="pageTitle">Connecting to the active tab…</strong>
         <span id="pageHost">—</span>
       </div>
       <span id="ctxBadge" class="chip chip-neutral">Not a source</span>
+      <button id="refreshContextBtn" class="icon-btn" type="button" aria-label="Refresh active page" data-tip="Refresh page"><svg><use href="#i-refresh"/></svg></button>
     </div>
 
-    <div class="panel-body">
-      <main id="main" class="main" tabindex="-1">
-
+    <main id="main" class="main" tabindex="-1">
         <!-- HOME / WELCOME -->
         <section id="homeView" class="view is-visible" aria-labelledby="homeHeading">
           <div class="hero">
@@ -59,14 +57,10 @@
           <div id="sourceDetail"></div>
         </section>
 
-        <!-- UTILITIES -->
-        <section id="utilitiesView" class="view" aria-labelledby="utilitiesHeading">
-          <div class="page-head">
-            <span class="eyebrow">Tools</span>
-            <h1 id="utilitiesHeading">Utilities</h1>
-            <p>Move, clean up and connect data across ScalePad CS and ControlMap, grouped by the product they act on.</p>
-          </div>
-          <div id="utilityList" class="utility-list"></div>
+        <!-- APPS (switcher: sources, utilities, settings) -->
+        <section id="appsView" class="view" aria-labelledby="appsHeading">
+          <div class="page-head"><h1 id="appsHeading">Apps</h1></div>
+          <div id="appsBody"></div>
         </section>
 
         <!-- ISSUES -->
@@ -94,23 +88,12 @@
           <div id="settingsBody"></div>
         </section>
 
-      </main>
+    </main>
 
-      <nav class="rail" aria-label="Navigation">
-        <button class="rail-btn" type="button" data-go="home" aria-label="Home" data-tip="Home"><svg><use href="#i-home"/></svg></button>
-        <div class="rail-divider"></div>
-        <span class="rail-caption" aria-hidden="true">Sources</span>
-        <div id="railSources" class="rail-sources" role="list"></div>
-        <div class="rail-spacer"></div>
-        <div class="rail-divider"></div>
-        <button class="rail-btn" type="button" data-go="utilities" aria-label="Utilities" data-tip="Utilities"><svg><use href="#i-tools"/></svg></button>
-        <button id="railSettingsBtn" class="rail-btn" type="button" data-go="settings" aria-label="Settings" data-tip="Settings"><svg><use href="#i-gear"/></svg><span id="settingsDot" class="rail-dot" hidden></span></button>
-      </nav>
-    </div>
-
-    <footer class="app-footer">
-      <span id="connStatus" class="conn"><span class="conn-dot"></span><span id="connLabel">Checking connection…</span></span>
-      <span id="versionLabel">v—</span>
+    <!-- One bar for every mini app: a running job's status, then the current screen's actions. -->
+    <footer id="shellBar" class="shell-bar" hidden>
+      <div id="jobStrip" class="job-strip" hidden></div>
+      <div id="barRow" class="bar-row" hidden></div>
     </footer>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -150,6 +133,16 @@
       <symbol id="i-pin-done" viewBox="0 0 24 24"><path d="M12 1.8c-4.4 0-8 3.4-8 7.8 0 5.6 6.6 11.6 7.3 12.3.4.3 1 .3 1.4 0 .7-.7 7.3-6.7 7.3-12.3 0-4.4-3.6-7.8-8-7.8z" fill="currentColor" stroke="none"/><path d="m8.6 9.7 2.3 2.3 4.5-4.6" fill="none" stroke="#fff" stroke-width="2.2"/></symbol>
       <symbol id="i-pin-info" viewBox="0 0 24 24"><path d="M12 1.8c-4.4 0-8 3.4-8 7.8 0 5.6 6.6 11.6 7.3 12.3.4.3 1 .3 1.4 0 .7-.7 7.3-6.7 7.3-12.3 0-4.4-3.6-7.8-8-7.8z" fill="currentColor" stroke="none"/><path d="M12 9v4.6" fill="none" stroke="#fff" stroke-width="2.2"/><circle cx="12" cy="6.4" r="1.3" fill="#fff" stroke="none"/></symbol>
       <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+      <symbol id="i-apps" viewBox="0 0 24 24"><circle cx="5" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="5" cy="19" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="19" r="1.6" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16"/><path d="M15 9h4a1 1 0 0 1 1 1v11"/><path d="M2 21h20"/><path d="M8 8h3M8 12h3M8 16h3"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><path d="m6 6 2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
+      <symbol id="i-network" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5 6.5 17M12 11.5l5.5 5.5"/></symbol>
       <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></symbol>
     </defs>
   </svg>

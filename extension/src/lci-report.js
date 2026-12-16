@@ -155,6 +155,14 @@ async function lcirStart() {
   const items = s.setup.mappings.filter((m) => s.selected.has(String(m.lci_tenant_company_id)))
     .sort((a, b) => String(a.lci_display_name).localeCompare(String(b.lci_display_name)));
   if (!items.length || !types.length) return;
+  if (!startJob('lci-compare', {
+    title: 'Lifecycle Insights comparison',
+    read: () => ({ running: !!s.run?.running, done: s.run?.done || 0, total: s.run?.total || 0,
+      status: s.run?.running ? (s.run.paused ? 'Paused · ' : '') + 'Client ' + Math.min(s.run.done + 1, s.run.total) + ' of ' + s.run.total + (s.run.current ? ' · ' + s.run.current : '')
+        : 'Finished · ' + (s.run?.done || 0) + ' clients compared' }),
+    openDetails: () => { s.mode = 'compare'; openSource('lifecycleinsights'); },
+    isOpen: () => state.view === 'source' && state.sourceId === 'lifecycleinsights' && s.mode === 'compare',
+  })) return;
   const ctx = L.buildContext(s.setup);
   s.report = {
     startedAt: new Date().toISOString(), finishedAt: null, tenantId: s.setup.tenantId, types,
@@ -408,16 +416,13 @@ function mountLcirBar() {
   if ((!s.setup && !s.run?.running) || (s.mode || 'migrate') === 'migrate') { clearActionBar(); return; }
   const r = s.run;
   if (r?.running) {
-    mountActionBar(h('div', { class: 'action-bar' },
-      h('span', { class: 'count' }, h('strong', { text: r.done + '/' + r.total }), ' compared'),
-      h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => { r.paused = !r.paused; rerenderLcir(); } }, r.paused ? 'Resume' : 'Pause'),
-      h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => { r.stopped = true; r.paused = false; rerenderLcir(); } }, 'Stop')));
+    setActionBar({ info: r.done + '/' + r.total + ' compared', actions: [
+      { label: r.paused ? 'Resume' : 'Pause', kind: 'secondary', onClick: () => { r.paused = !r.paused; rerenderLcir(); } },
+      { label: 'Stop', kind: 'secondary', onClick: () => { r.stopped = true; r.paused = false; rerenderLcir(); } }] });
     return;
   }
   const n = s.selected.size;
-  mountActionBar(h('div', { class: 'action-bar' },
-    h('span', { class: 'count' }, h('strong', { text: String(n) }), ' selected'),
-    h('button', { class: 'btn btn-primary', type: 'button', disabled: !n || !s.types.size, onclick: lcirStart }, 'Compare ' + n + ' client' + (n === 1 ? '' : 's'))));
+  setActionBar({ info: n + ' selected', actions: [{ label: 'Compare ' + n + ' client' + (n === 1 ? '' : 's'), disabled: !n || !s.types.size || jobRunning('lci-compare'), onClick: lcirStart }] });
 }
 
 function lcirCountChips(c) {

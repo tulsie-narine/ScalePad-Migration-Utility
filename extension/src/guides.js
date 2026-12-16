@@ -124,7 +124,7 @@ const GUIDES = {
       { t: 'Connect ScalePad CS', body: 'Paste your ScalePad API key below and click Save & Test. A green tick confirms the connection.', tip: 'No key yet? A ScalePad account admin can create one. It needs read and write access to ScalePad CS (Lifecycle Manager).' },
       { t: 'Choose the default assigned user', body: 'Migrated items keep their owner when a matching ScalePad user exists. This user is used only when there’s no match.' },
       { t: 'Allow source access when asked', body: 'The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.' },
-      { t: 'Arrange the sources (optional)', path: ['Home', 'Migrate from', 'Reorder'], body: 'Drag the sources or use the arrows. The order applies to the side rail too and is saved in backups.' },
+      { t: 'Arrange the sources (optional)', path: ['Home', 'Migrate from', 'Reorder'], body: 'Drag the sources or use the arrows. The order applies to the Apps list too and is saved in backups.' },
       { t: 'Show only your tools (optional)', path: ['Settings', 'Personalize'], body: 'Answer a few questions and the panel shows just the migrations and utilities you use. Show all, under any list, brings everything back for the session. The site you’re on always shows.' },
     ],
     warn: ['The API key is stored only in this browser profile and sent only to api.scalepad.com.'],
@@ -307,23 +307,23 @@ const GUIDES = {
     steps: [
       {
         t: "Connect the source tenant",
-        body: "An admin of the source tenant creates a ScalePad API key there. Paste it and click Connect Source. It’s kept for this browser session only."
+        body: "An admin of the source tenant creates a ScalePad API key there. Paste it and click Connect source. It’s kept for this browser session only."
       },
       {
         t: "Choose what to copy",
-        body: "Pick the account setup (copied once per run), the client data types and the default assigned user."
+        body: "Open Migration settings and pick the account setup (copied once per run) and the client data types."
       },
       {
         t: "Assessment templates (optional)",
-        body: "Click Load assessment templates, tick the ones to copy and click Copy. Question tags come across by name. For templates the destination already has, choose Skip or Update: Update changes them in place so existing assessments keep their answers, and offers a backup of the old version."
+        body: "Open Assessment templates and tick the ones to copy. They are copied at the start of the run. Question tags come across by name. For templates the destination already has, choose Skip or Update: Update changes them in place so existing assessments keep their answers, and offers a backup of the old version."
       },
       {
         t: "Check the user matching",
-        body: "Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it). The default assigned user covers anyone without a match."
+        body: "Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it). Open Owner matching to choose a destination user by hand, and set the fallback owner for anyone without a match."
       },
       {
-        t: "Pair the clients and migrate",
-        body: "Pick each source client and its destination client, then click Migrate. There’s no dry run, so start with one client."
+        t: "Pick the clients and migrate",
+        body: "Tick the clients to copy. Click a row to change its destination client. Then click Review migration and Migrate. There’s no dry run, so start with one client. You can open other apps while it runs; Details in the bottom bar brings you back."
       }
     ],
     expect: [

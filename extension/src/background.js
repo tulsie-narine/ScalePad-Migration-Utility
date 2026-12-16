@@ -1591,6 +1591,20 @@ async function tenantSetSourceKey(apiKey, probe = 'lifecycle-manager') {
   return { sameTenant: key === dest };
 }
 
+/** Tell an open side panel what the tenant migration is doing right now (no-op when none listens). */
+function tenantPhase(phase) {
+  try { chrome.runtime.sendMessage({ type: 'TENANT_PROGRESS', phase }, () => void chrome.runtime.lastError); } catch (_e) { /* panel closed */ }
+}
+
+/** Account names of both tenants, for the panel's source → destination header. */
+async function tenantAccounts() {
+  const name = async (side) => {
+    try { return (await tenantFetch(side, '/app/v1/account/settings'))?.settings?.account_name || null; } catch (_e) { return null; }
+  };
+  const [source, dest] = await Promise.all([name('source'), name('dest')]);
+  return { source, dest };
+}
+
 async function tenantClients(side) {
   const rows = await tenantPages(side, '/lifecycle-manager/v1/clients?sort=name');
   return rows.map((r) => ({ id: r.client?.client_id || r.client_id || r.id, name: r.client?.display_name || r.display_name || r.name || '' })).filter((c) => c.id);
@@ -2072,7 +2086,7 @@ async function tenantAccountSetup({ types = [], userMap } = {}) {
       if (id && mapName) maps[mapName][srcId(s)] = id;
     }
   }
-  const step = async (type, fn) => { try { await fn(); } catch (error) { out.errors.push(LABELS[type] + 's: ' + error.message); } };
+  const step = async (type, fn) => { tenantPhase('Copying ' + (LABELS[type] || type).toLowerCase() + 's'); try { await fn(); } catch (error) { out.errors.push(LABELS[type] + 's: ' + error.message); } };
 
   await step('tags', async () => {
     const [s, d] = await Promise.all([tenantList('source', '/app/v1/tags'), tenantList('dest', '/app/v1/tags')]);
@@ -2324,6 +2338,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   const { [TENANT_MAPS_KEY]: maps = {} } = sameTenant ? {} : await chrome.storage.session.get(TENANT_MAPS_KEY);
   const mapId = (kind, id) => (!id ? null : sameTenant ? id : maps[kind]?.[id] || null);
 
+  if (objects.initiatives) tenantPhase('Copying initiatives');
   if (objects.initiatives) {
     const rows = await tenantPages('source', '/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id) + '&include_internal=true&include_unscheduled=true');
     for (const it of rows) {
@@ -2357,6 +2372,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     }
   }
 
+  if (objects.goals) tenantPhase('Copying goals');
   if (objects.goals) {
     for (const g of await tenantPages('source', filt('goals'))) {
       const lk = dst.id + '|goal|' + g.id;
@@ -2374,6 +2390,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     }
   }
 
+  if (objects.notes) tenantPhase('Copying notes');
   if (objects.notes) {
     for (const n of await tenantPages('source', filt('notes'))) {
       const nid = n.note_id || n.id;
@@ -2388,6 +2405,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     }
   }
 
+  if (objects.assessments) tenantPhase('Copying assessments');
   if (objects.assessments) {
     const destTemplates = (await tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates'))?.data || [];
     for (const a of await tenantPages('source', filt('assessments'))) {
@@ -2428,6 +2446,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   // ----- Phase 2 client records -----
   const createdMeetings = [];
 
+  if (objects.meetings) tenantPhase('Copying meetings');
   if (objects.meetings) {
     for (const m of await tenantPages('source', '/cs/v1/meetings?' + clientFilter)) {
       const lk = dst.id + '|meeting|' + m.id;
@@ -2472,6 +2491,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     }
   }
 
+  if (objects.tasks) tenantPhase('Copying tasks');
   if (objects.tasks) {
     for (const t of await tenantPages('source', '/app/v1/tasks?' + clientFilter)) {
       const tid = t.engagement_action_id || t.id;
@@ -2502,6 +2522,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     }
   }
 
+  if (objects.agreements) tenantPhase('Copying agreements');
   if (objects.agreements) {
     let synced = 0;
     for (const a of await tenantPages('source', '/cs/v1/agreements?' + clientFilter)) {
@@ -2541,6 +2562,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     if (synced) out.warnings.push(synced + ' PSA-synced agreement(s) skipped: they come from the destination\'s own PSA sync.');
   }
 
+  if (objects.deliverables) tenantPhase('Copying deliverables');
   if (objects.deliverables) {
     let custom = 0;
     for (const dv of await tenantPages('source', '/cs/v1/deliverables?' + clientFilter)) {
@@ -2559,6 +2581,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     if (custom) out.warnings.push(custom + ' deliverable(s) without a matching template were not rebuilt (their content is generated from live data).');
   }
 
+  if (objects.extras) tenantPhase('Copying initiative tags, links and files');
   if (objects.extras) {
     const srcInits = await tenantPages('source', '/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id) + '&include_internal=true&include_unscheduled=true');
     const destAssessments = {}; // dst assessment id -> Map(question title -> question id)
@@ -2606,6 +2629,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     }
   }
 
+  if (objects.clientTags) tenantPhase('Copying client tags');
   if (objects.clientTags) {
     try {
       const [s, d] = await Promise.all([tenantFetch('source', '/app/v1/clients/' + src.id), tenantFetch('dest', '/app/v1/clients/' + dst.id)]);
@@ -2622,6 +2646,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
   // Client team: each source team member (matched to a destination user) with their role. Members already
   // on the destination client are left exactly as they are, so edits made there are kept.
+  if (objects.clientTeam) tenantPhase('Copying the client team');
   if (objects.clientTeam) {
     try {
       const norm = (s) => String(s || '').trim().toLowerCase();
@@ -2660,6 +2685,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   }
 
   // Goal → initiative links (both sides must have migrated).
+  if (objects.goals && objects.initiatives) tenantPhase('Linking goals and initiatives');
   if (objects.goals && objects.initiatives) {
     for (const [srcGoal, dstGoal] of Object.entries(goalMap)) {
       const links = await tenantFetch('source', '/lifecycle-manager/v1/goals/' + srcGoal + '/initiatives').catch(() => null);
@@ -2837,6 +2863,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const { [TENANT_SOURCE_KEY]: key } = await chrome.storage.session.get(TENANT_SOURCE_KEY);
           return sendResponse({ ok: true, data: { hasSourceKey: !!key, sameTenant: !!key && key === (await getConfig()).apiKey } });
         }
+        case 'TENANT_ACCOUNTS':
+          return sendResponse({ ok: true, data: await tenantAccounts() });
         case 'TENANT_CLIENTS':
           return sendResponse({ ok: true, data: { source: await tenantClients('source'), dest: await tenantClients('dest') } });
         case 'TENANT_USER_MATCH':

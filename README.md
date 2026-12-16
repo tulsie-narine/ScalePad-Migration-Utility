@@ -98,14 +98,14 @@ The **ScalePad Migration Utility** now appears in your extensions list.
 
 <img src="docs/images/settings.png" alt="Settings" width="300" align="right">
 
-Open **Settings** (the gear at the bottom of the side rail).
+Open **Apps** (top right of the panel), then **Settings** under *General*.
 
 1. **Connect ScalePad CS.** Paste your ScalePad API key and click **Save & Test**. A green tick confirms the connection.
    - Don't have a key? An account admin can create one in ScalePad. It needs read and write access to Lifecycle Manager (ScalePad CS).
    - The key is stored only in this browser and is sent only to `api.scalepad.com`.
 2. **Choose the default assigned user.** Each migrated item keeps its owner when a matching ScalePad user exists (page migrations match by full name; tenant migrations by email, then name). This user is used only when there is no match.
 3. **Allow source access.** The first time you open a source, Chrome asks before the utility can read that site. Nothing in the source app is ever changed.
-4. **Arrange the sources (optional).** On the home screen, click **Reorder** next to *Migrate from*, then drag the sources or use the arrows. The order is saved in this browser, applies to the side rail too, and is included in backups. **Reset** restores the default order.
+4. **Arrange the sources (optional).** On the home screen, click **Reorder** next to *Migrate from*, then drag the sources or use the arrows. The order is saved in this browser, applies to the Apps list too, and is included in backups. **Reset** restores the default order.
 5. **Show only your tools (optional).** The first time the panel opens, **Make it yours** asks what you work with and shows just those migrations and utilities. **Skip, show everything** keeps every tool. Change it any time in **Settings › Personalize**; **Show all** under any list brings everything back for the session, and the site you're on always shows. Your picks are saved in backups.
 
 <br clear="right">
@@ -333,7 +333,7 @@ Their pages show how the migration will work. The full migration isn't built yet
 
 <img src="docs/images/utilities.png" alt="ScalePad utilities" width="300" align="right">
 
-Open them from **ScalePad utilities** on the home screen, or the wrench in the side rail. They are grouped by the ScalePad product they act on, each with that product's accent colour — ScalePad CS in Atmosphere green, ControlMap in Galaxy purple.
+Open them from **ScalePad utilities** on the home screen, or from **Apps** at the top of the panel. They are grouped by the ScalePad product they act on, each with that product's accent colour — ScalePad CS in Atmosphere green, ControlMap in Galaxy purple.
 
 > **Adding one:** give it a `product` in `extension/src/sources.js` matching an id in `SCALEPAD_PRODUCTS`, and it appears under that heading with the right accent. Products with no utilities draw no heading, and anything untagged falls under **Other**.
 
@@ -344,16 +344,19 @@ Copies a ScalePad CS tenant's setup and client data into another tenant. If the 
 | Copied | What comes with it |
 |---|---|
 | **Account setup** (once per run) | Tags, custom initiative statuses and labels, goal outcomes, meeting types, and your own meeting, task, initiative, goal, roadmap, agreement and deliverable templates. Anything that already exists with the same name is reused. |
-| **Assessment templates** (on their own) | Pick templates from a list and copy them without any client data: categories, questions, responses (with default comments), weights, remediation tips and **question tags**, matched by tag name (missing tags are created). A template the destination already has (same title) is skipped, or, if you choose **Update**, brought in line with the source in place: answers on existing assessments stay attached, nothing only the destination has is deleted, and a backup of the old version is offered for download. Templates a client's assessment uses also come across automatically during client migration. A question whose responses don't fit its response type (Multi Response, Yes/No, Yes/No/Partial) is corrected where it can be; if ScalePad still refuses a question, the template is copied without it and the results name it so you can add it by hand. Response follow-ups (**Create initiative / task on assessment completion**) come across too: each is matched to the destination's initiative or task template by name, and a missing one is copied first. Ticket follow-ups can't be copied (ScalePad has no API for ticket templates) and are listed so you can set them by hand. To add follow-ups to a template copied earlier, copy it again with **Update**. |
+| **Assessment templates** | Pick templates from a list. They are copied at the start of the run, and you can run with templates only (no clients): categories, questions, responses (with default comments), weights, remediation tips and **question tags**, matched by tag name (missing tags are created). A template the destination already has (same title) is skipped, or, if you choose **Update**, brought in line with the source in place: answers on existing assessments stay attached, nothing only the destination has is deleted, and a backup of the old version is offered for download. Templates a client's assessment uses also come across automatically during client migration. A question whose responses don't fit its response type (Multi Response, Yes/No, Yes/No/Partial) is corrected where it can be; if ScalePad still refuses a question, the template is copied without it and the results name it so you can add it by hand. Response follow-ups (**Create initiative / task on assessment completion**) come across too: each is matched to the destination's initiative or task template by name, and a missing one is copied first. Ticket follow-ups can't be copied (ScalePad has no API for ticket templates) and are listed so you can set them by hand. To add follow-ups to a template copied earlier, copy it again with **Update**. |
 | **Client data** | Initiatives (budget, schedule, status, owner), goals, notes, assessments, meetings (attendees, completion), tasks (assignees, completion, pin), manual agreements and their line items, deliverables rebuilt from their template, client tags, client team members and their roles |
 | **Links** | Goal → initiative; meeting → initiative, goal and note; task → initiative, goal and meeting; initiative tags, external links, files and linked assessment findings |
 
 Not copied: clients, contacts, users, hardware, PSA-synced agreements, tickets and quotes. These come from each tenant's own integrations, and the utility matches against them instead. Also left behind: deliverables with no matching template, devices on agreements, and meeting contacts the destination doesn't have. Assessment comments are trimmed to 1,000 characters.
 
-1. Paste the **source tenant's API key** and click **Connect Source**. It's kept only for this browser session.
-2. Choose the account setup, the client data and the default assigned user. To copy only assessment templates (for example, to keep one tenant's templates in step with another's), use the **Assessment templates** card and skip client migration.
-3. Check the user matching. Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it); the **default assigned user** covers anyone without a match.
-4. Pair each source client with its destination client and click **Migrate**. There's no dry run, so start with one client.
+1. Paste the **source tenant's API key** and click **Connect source**. It's kept only for this browser session. The main screen shows both tenants by name, three settings rows and the client list.
+2. **Migration settings** picks the account setup and client data types. **Assessment templates** picks templates to copy (for example, to keep one tenant's templates in step with another's, select templates and no clients).
+3. **Owner matching** shows how many source owners will use the fallback. Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it). Click a user to choose their destination user by hand, and set the **fallback owner** for anyone left unmatched.
+4. Tick the clients to copy. Each row shows its destination client underneath. Click the row to change it, or pick **Don't migrate**. A client with no match asks for a destination when you tick it.
+5. Click **Review migration**, check the summary, then **Migrate N clients**. There's no dry run, so start with one client.
+
+While it runs, the bar at the bottom of the panel shows the client and step. You can open other apps: the run keeps going, **Details** brings you back to its results, and a second start is refused until it finishes. Clients that fail stay ticked, so **Retry failed** runs just those again.
 
 Items already copied are remembered **in this browser** and skipped next time. Import a backup before re-running on another computer, or records are created again.
 
