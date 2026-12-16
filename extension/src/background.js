@@ -2387,6 +2387,15 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     catch (error) {
       const f = error.message.match(/-> 403: .*Permissions missing: (Feature\w+)/);
       if (!f) throw error;
+      // ScalePad can refuse the client-filtered list with a licence error while the unfiltered list works
+      // (seen on /lifecycle-manager/v1/assessments): list everything and keep this client's records.
+      const unfiltered = path.replace(/[?&]filter%5Bclient\.id%5D=[^&]*/, (m) => (m[0] === '?' ? '?' : '')).replace(/\?&/, '?').replace(/\?$/, '');
+      if (unfiltered !== path) {
+        try {
+          const all = await tenantPages('source', unfiltered);
+          return all.filter((r) => (r.client?.id || r.client_key?.id || r.client_id) === src.id);
+        } catch (e2) { if (!/-> 403/.test(e2.message)) throw e2; }
+      }
       out.warnings.push(label + ' skipped: the source tenant\'s ScalePad licence for this client doesn\'t include them (' + f[1] + ').');
       return [];
     }
