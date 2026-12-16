@@ -90,13 +90,14 @@ h1, h2, h3, p { margin: 0; }
 .job-strip .progress { grid-column: 1 / -1; margin: 8px 0 0; height: 6px; }
 .job-strip.is-failed .progress span { background: var(--red-alert); }
 .job-strip.is-warn .progress span { background: var(--solar-flare); }
-.bar-row { display: flex; align-items: center; gap: 12px; }
-.bar-info { flex: 1 1 auto; min-width: 0; font-size: 15px; color: var(--text); }
+.shell-bar > * { min-width: 0; } /* grid items: never wider than the panel */
+.bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.bar-info { flex: 1 1 100px; min-width: 0; font-size: 15px; color: var(--text); }
 .bar-info small { display: block; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bar-actions { display: flex; gap: 10px; flex: 0 1 auto; min-width: 0; }
+.bar-actions { display: flex; gap: 10px; flex: 0 1 auto; min-width: 0; margin-left: auto; max-width: 100%; }
 .bar-row.is-full .bar-actions { flex: 1 1 auto; }
 .bar-row.is-full .bar-actions .btn { flex: 1 1 0; }
-.bar-actions .btn { min-height: 44px; padding: 8px 18px; border-radius: 10px; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bar-actions .btn { min-height: 44px; padding: 8px 14px; border-radius: 10px; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 .tooltip { position: fixed; z-index: 30; padding: 6px 10px; border-radius: 6px; background: var(--dark-matter); color: #fff; font-size: 12px; font-weight: 500; white-space: nowrap; pointer-events: none; box-shadow: var(--shadow-2); }
 

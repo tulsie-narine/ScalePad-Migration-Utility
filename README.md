@@ -8,7 +8,7 @@
 <h1 align="center">ScalePad Migration Utility</h1>
 
 <p align="center">
-  A Chrome side panel that moves your data from other platforms into ScalePad, with no exports and no spreadsheets.
+  A Chrome side panel that moves your data into ScalePad CS, ControlMap and Quoter, from other platforms or between tenants, with no exports and no spreadsheets.
 </p>
 
 <p align="center">
@@ -20,6 +20,7 @@
 ## Contents
 
 - [What it does](#what-it-does)
+- [Finding your way](#finding-your-way)
 - [Download and install](#download-and-install)
 - [First-time setup](#first-time-setup)
 - [How every migration works](#how-every-migration-works)
@@ -41,28 +42,58 @@
 
 ## What it does
 
-The Migration Utility lives in Chrome's side panel. You sign in to the tool you use today, open the panel, and it copies your templates, assessments and roadmaps into ScalePad.
+The Migration Utility is a workspace in Chrome's side panel. Sign in to the tool you use today, open the panel, and it copies your data straight into ScalePad: templates, assessments, roadmaps, meetings, agreements, compliance programs and more. It also moves data between ScalePad tenants and has a set of client tools for tidying up and connecting your stack.
+
+**Migrate from another platform**
 
 | Migrate from | Moves into | What comes across | Status |
 | --- | --- | --- | --- |
 | **Propel Your MSP** | ScalePad CS | Questionnaires, project templates, audits, roadmaps | ✅ Available |
 | **MyITProcess** | ScalePad CS | Review templates, Alignment reviews, Strategy recommendations | ✅ Available |
 | **Strategy Overview** | ScalePad CS | Strategy templates, report assessments, IT Plan, Initiatives | ✅ Available |
-| **Lifecycle Insights** | ScalePad CS | Comparison report of what LCI's own migration brought across, and a full client migration (meetings + notes, initiatives, agreements, asset lifecycle, assessments, Report Builder → deliverables), plus recommendation templates → initiative templates | ✅ Available |
-| **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
-| **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
+| **Lifecycle Insights** | ScalePad CS | Business reviews with notes, recommendations, contracts, asset lifecycle, assessments with their templates, Report Builder reports as deliverables, and recommendation templates as initiative templates. A comparison report shows what reached ScalePad CS. | ✅ Available |
 | **Vanta** | ControlMap | Controls, evidence and files, policies, risks, vendors | 🧪 In progress |
 | **Drata** | ControlMap | Controls with readiness, policies with text, evidence and files, risks, vendors | 🧪 In progress |
+| **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
+| **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
 
-It also includes six **ScalePad utilities**: ScalePad CS tenant migration, Client clean up, Template response types, Send to Account Manager, ControlMap tenant migration and ControlMap workstream sync.
+**Move between tenants**
 
-Every tool has an in-app guide at the top of its page and a **?** button that opens all of its guides: setup steps, what to expect, warnings and fixes.
+| Tool | What it does |
+| --- | --- |
+| **ScalePad CS tenant migration** | Copies account setup (tags, statuses, templates and more) and client data (initiatives, goals, notes, assessments, meetings, tasks, agreements, deliverables, client tags and team) from one tenant to another, with client and owner matching, a review step and plain-language results. |
+| **ControlMap tenant migration** | Copies a client's controls, policies, procedures, governance and assessment answers into another ControlMap tenant. |
+
+**Client tools**
+
+| Tool | Works in | What it does |
+| --- | --- | --- |
+| **Client clean up** | ScalePad CS | Removes client data by record type, or your own templates and tags, with a preview first. |
+| **Template response types** | ScalePad CS | Adds a response type to an assessment template without losing its content or history. |
+| **Send to Account Manager** | ScalePad CS | Sets up a PSA ticket button (Halo or Autotask) that turns a ticket into a task for the client's account team. |
+| **Workstream sync** | ControlMap | Turns ControlMap risks and action items into initiatives on the client's ScalePad CS roadmap. |
+
+Every tool has an in-app guide at the top of its page and a **Help** button that opens all of its guides: setup steps, what to expect, warnings and fixes.
 
 **Why it's different**
 
-- **Nothing to export.** It reads your data through the app you're already signed in to, right in the browser.
+- **Nothing to export.** It reads your data through the app you're already signed in to, or through that app's API, right in the browser.
 - **Safe to run again.** It remembers what it already moved, so a second run fixes gaps instead of creating duplicates. (Some tools remember this only in the browser that ran them: see [Running from more than one computer](#checking-results-and-fixing-issues).)
-- **Clear results.** Every run ends with a plain-language summary of what moved and what needs a look.
+- **Try it first.** Most migrations have a **Dry run** that reads everything and writes nothing.
+- **Clear results.** Every run ends with a plain-language summary of what moved and what needs a look, and **Copy details** gives support the exact responses.
+
+---
+
+## Finding your way
+
+<img src="docs/images/apps.png" alt="All apps, grouped by ScalePad product" width="300" align="right">
+
+- **Migration workspace** (the welcome screen) shows whether ScalePad CS is connected, three ways to **Start a task** (*Migrate from another platform*, *Move between tenants*, *Manage client tools*), **Your shortcuts** (click **Edit** to choose up to six), and **Migration issues** when something needs a look.
+- **Apps** lists every tool by the ScalePad product it works in. Open **ScalePad CS**, **ControlMap** or **Quoter** to see its tools as *Migrate from*, *Move between tenants* and *Client tools*, or use **Browse by source platform**. **Search by tool, source or task** covers the whole catalogue: type *Vanta* to find *Vanta → ControlMap*.
+- **Help** opens the guides for the screen you're on. **Settings** (the gear) opens from anywhere, and its back link returns you to where you were, with your filters and scroll kept.
+- **The bottom bar** holds the current screen's actions. While a migration runs, its progress and **Details** stay there on every screen, and a second start of the same run is refused.
+
+<br clear="right">
 
 ---
 
@@ -336,11 +367,15 @@ Their pages show how the migration will work. The full migration isn't built yet
 
 Open them from **Start a task** on the welcome screen (*Move between tenants* or *Manage client tools*), or from **Apps** at the top of the panel, where every tool is grouped by the ScalePad product it works in: open a product to see its tools as *Migrate from*, *Move between tenants* and *Client tools*. **Search by tool, source or task** at the top of Apps searches the whole catalogue, so typing *Vanta* finds *Vanta → ControlMap* straight away.
 
-> **Adding one:** give it a `product` in `extension/src/sources.js` matching an id in `SCALEPAD_PRODUCTS`, and it appears under that heading with the right accent. Products with no utilities draw no heading, and anything untagged falls under **Other**.
+> **Adding one:** add it to `extension/src/sources.js` with a `product` (an id in `SCALEPAD_PRODUCTS`) and a `task` (an id in `CATALOG_TASKS`: `migrate`, `tenant` or `client-tools`). It then shows on the product's page, in its task list on the welcome screen, and in search. A product with no tools is left out of Apps.
 
 ### ScalePad CS tenant migration
 
+<img src="docs/images/tenant-migration.png" alt="ScalePad CS tenant migration" width="300" align="right">
+
 Copies a ScalePad CS tenant's setup and client data into another tenant. If the key belongs to the same tenant, client data is cloned within it and account setup is skipped.
+
+<br clear="right">
 
 | Copied | What comes with it |
 |---|---|
@@ -462,7 +497,9 @@ When a run finishes you'll see a **summary card**:
 - **Handled automatically:** small adjustments the tool made for you, such as shortening very long text or moving very old dates into range.
 - **Failed:** anything that couldn't be written, with the reason.
 
-Every item is also collected in the **Migration issues** centre (the clipboard icon at the top). Click an item to jump straight back to where it happened.
+Tenant migrations show the same thing per client: what was copied, what was already there, and notes in plain language (for example, a client whose licence doesn't include Goals). **Copy details** copies the exact ScalePad responses for support, and **Retry** runs just the clients that failed.
+
+Every item is also collected in **Migration issues**: the number on the **Apps** button shows how many need a look, and you open the list from the welcome screen or from **Apps › General**. Click an item to jump straight back to where it happened.
 
 **Re-running is safe.** Run the same client again and the utility skips what's already there and only repairs what had problems.
 
