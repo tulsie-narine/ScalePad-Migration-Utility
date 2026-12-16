@@ -2196,22 +2196,80 @@ async function tenantAccountSetup({ types = [], userMap } = {}) {
 
   await step('deliverableTemplates', async () => {
     const [s, d] = await Promise.all([tenantList('source', '/cs/v1/deliverables/templates'), tenantList('dest', '/cs/v1/deliverables/templates')]);
+    // Components such as Assessments name source assessment templates by id: point them at the destination's copy
+    // (matched by title, copied first when the destination doesn't have it).
+    let tplIds = null;
+    let destTpls = null;
+    const srcTplTitle = new Map();
+    const assessmentTemplateMap = async () => {
+      if (tplIds) return tplIds;
+      const [st, dt] = await Promise.all([tenantList('source', '/lifecycle-manager/v1/assessment-templates'), tenantList('dest', '/lifecycle-manager/v1/assessment-templates')]);
+      destTpls = dt;
+      tplIds = new Map();
+      const byTitle = new Map(dt.map((x) => [tplNorm(x.title), x.assessment_template_id || x.id]));
+      for (const x of st) {
+        const id = x.assessment_template_id || x.id;
+        srcTplTitle.set(id, x.title);
+        if (byTitle.get(tplNorm(x.title))) tplIds.set(id, byTitle.get(tplNorm(x.title)));
+      }
+      return tplIds;
+    };
+    const remapConfig = async (value, tplName) => {
+      if (typeof value === 'string') {
+        const ids = await assessmentTemplateMap();
+        if (ids.has(value)) return ids.get(value);
+        if (srcTplTitle.has(value)) {
+          const id = await tenantCopyTemplate(value, destTpls, (t) => maps.tags?.[t] || null);
+          ids.set(value, id);
+          out.warnings.push('Deliverable template "' + tplName + '": copied assessment template "' + srcTplTitle.get(value) + '", which it uses.');
+          return id;
+        }
+        return value;
+      }
+      if (Array.isArray(value)) { const r = []; for (const v of value) r.push(await remapConfig(v, tplName)); return r; }
+      if (value && typeof value === 'object') { const r = {}; for (const [k, v] of Object.entries(value)) r[k] = await remapConfig(v, tplName); return r; }
+      return value;
+    };
     await sync('deliverableTemplates', s, d, { keyOf: (t) => t.name, srcId: (t) => t.id, dstId: (t) => t.id, mapName: 'deliverableTemplates', creatable: (t) => t.is_custom !== false,
       create: async (t) => {
         const x = (await tenantFetch('source', '/cs/v1/deliverables/templates/' + t.id))?.deliverable_template || t;
         let dropped = 0;
-        const sections = (x.sections || []).map((sec) => ({
-          section_key: sec.section_key, display_order: sec.display_order ?? 0, name: sec.name || null, summary: sec.summary || null,
-          include_cover_page: sec.include_cover_page ?? true, use_landscape_cover_page: !!sec.use_landscape_cover_page, include_exec_summary: sec.include_exec_summary ?? true,
+        const sections = [];
+        for (const sec of x.sections || []) {
+          const components = [];
           // Vendor components point at the source tenant's integrations, which don't exist in the destination.
-          components: (sec.components || []).filter((c) => (c.component_type_configuration?.type === 'Vendor' ? (dropped++, false) : true)).map((c) => ({
-            component_key: c.component_key, component_type_configuration: { type: c.component_type_configuration?.type || 'LifecycleManager' },
-            configuration: c.configuration || null, display_order: c.display_order ?? null,
-          })),
-        }));
+          for (const c of sec.components || []) {
+            if (c.component_type_configuration?.type === 'Vendor') { dropped++; continue; }
+            components.push({
+              component_key: c.component_key, component_type_configuration: { type: c.component_type_configuration?.type || 'LifecycleManager' },
+              configuration: c.configuration ? await remapConfig(c.configuration, x.name) : null, display_order: c.display_order ?? null,
+            });
+          }
+          sections.push({
+            section_key: sec.section_key, display_order: sec.display_order ?? 0, name: sec.name || null, summary: sec.summary || null,
+            include_cover_page: sec.include_cover_page ?? true, use_landscape_cover_page: !!sec.use_landscape_cover_page, include_exec_summary: sec.include_exec_summary ?? true,
+            components,
+          });
+        }
         if (dropped) out.warnings.push('Deliverable template "' + x.name + '": ' + dropped + ' integration component(s) left out; re-add them in the destination.');
-        const r = await tenantFetch('dest', '/cs/v1/deliverables/templates', { method: 'POST', body: { name: x.name, description: x.description || null, sections } });
-        return r?.deliverable_template?.id;
+        // A component ScalePad still refuses (its settings don't fit the destination) is left out, and named, rather than losing the template.
+        for (let tries = 0; ; tries++) {
+          try {
+            const r = await tenantFetch('dest', '/cs/v1/deliverables/templates', { method: 'POST', body: { name: x.name, description: x.description || null, sections } });
+            return r?.deliverable_template?.id;
+          } catch (error) {
+            const bad = error.message.match(/-> 422: Invalid configuration for component '([^']+)'/);
+            if (!bad || tries > 5) throw error;
+            let removed = 0;
+            for (const sec of sections) {
+              const before = sec.components.length;
+              sec.components = sec.components.filter((c) => c.component_key !== bad[1]);
+              removed += before - sec.components.length;
+            }
+            if (!removed) throw error;
+            out.warnings.push('Deliverable template "' + x.name + '": the "' + bad[1] + '" component was left out because its settings don\'t fit the destination; add it again there.');
+          }
+        }
       } });
   });
 
@@ -2282,7 +2340,8 @@ async function tenantReplayAnswers(detail, a, newId, repairing) {
     }
     const pub = typeof q.public_comment === 'string' ? q.public_comment : q.public_comment?.comment_plain_text;
     if (pub) comments.push({ id: t.assessment_question_id, kind: 'public', text: pub });
-    const internal = (q.internal_comments || []).map((x) => (typeof x === 'string' ? x : x?.comment_plain_text || x?.comment)).filter(Boolean).join('\n');
+    const ic = q.internal_comments;
+    const internal = (Array.isArray(ic) ? ic : ic ? [ic] : []).map((x) => (typeof x === 'string' ? x : x?.comment_plain_text || x?.comment)).filter(Boolean).join('\n');
     if (internal) comments.push({ id: t.assessment_question_id, kind: 'internal', text: internal });
   }));
   let sent = true;
@@ -2322,6 +2381,16 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
     return primaryUserId || null;
   };
   const filt = (type) => '/lifecycle-manager/v1/' + type + '?filter%5Bclient.id%5D=' + encodeURIComponent(src.id);
+  // A source list the licence doesn't cover has nothing to copy: note it and carry on with the other types.
+  const srcList = async (path, label) => {
+    try { return await tenantPages('source', path); }
+    catch (error) {
+      const f = error.message.match(/-> 403: .*Permissions missing: (Feature\w+)/);
+      if (!f) throw error;
+      out.warnings.push(label + ' skipped: the source tenant\'s ScalePad licence for this client doesn\'t include them (' + f[1] + ').');
+      return [];
+    }
+  };
   const clientFilter = 'filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id);
   const bump = (type, key) => { out.counts[type] = out.counts[type] || { created: 0, skipped: 0, failed: 0 }; out.counts[type][key]++; };
   const initiativeMap = {};
@@ -2340,7 +2409,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
   if (objects.initiatives) tenantPhase('Copying initiatives');
   if (objects.initiatives) {
-    const rows = await tenantPages('source', '/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id) + '&include_internal=true&include_unscheduled=true');
+    const rows = await srcList('/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id) + '&include_internal=true&include_unscheduled=true', 'Initiatives');
     for (const it of rows) {
       const lk = dst.id + '|initiative|' + it.id;
       if (ledger[lk]) { initiativeMap[it.id] = ledger[lk]; bump('initiatives', 'skipped'); continue; }
@@ -2374,7 +2443,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
   if (objects.goals) tenantPhase('Copying goals');
   if (objects.goals) {
-    for (const g of await tenantPages('source', filt('goals'))) {
+    for (const g of await srcList(filt('goals'), 'Goals')) {
       const lk = dst.id + '|goal|' + g.id;
       if (ledger[lk]) { goalMap[g.id] = ledger[lk]; bump('goals', 'skipped'); continue; }
       try {
@@ -2392,7 +2461,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
   if (objects.notes) tenantPhase('Copying notes');
   if (objects.notes) {
-    for (const n of await tenantPages('source', filt('notes'))) {
+    for (const n of await srcList(filt('notes'), 'Notes')) {
       const nid = n.note_id || n.id;
       const lk = dst.id + '|note|' + nid;
       if (ledger[lk]) { bump('notes', 'skipped'); continue; }
@@ -2408,7 +2477,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   if (objects.assessments) tenantPhase('Copying assessments');
   if (objects.assessments) {
     const destTemplates = (await tenantFetch('dest', '/lifecycle-manager/v1/assessment-templates'))?.data || [];
-    for (const a of await tenantPages('source', filt('assessments'))) {
+    for (const a of await srcList(filt('assessments'), 'Assessments')) {
       const lk = dst.id + '|assessment|' + a.id;
       const ak = dst.id + '|assessmentAnswers|' + a.id; // written only once the answers are confirmed saved
       if (ledger[lk] && ledger[ak]) { bump('assessments', 'skipped'); continue; }
@@ -2445,10 +2514,11 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
   // ----- Phase 2 client records -----
   const createdMeetings = [];
+  let outlookNoted = false;
 
   if (objects.meetings) tenantPhase('Copying meetings');
   if (objects.meetings) {
-    for (const m of await tenantPages('source', '/cs/v1/meetings?' + clientFilter)) {
+    for (const m of await srcList('/cs/v1/meetings?' + clientFilter, 'Meetings')) {
       const lk = dst.id + '|meeting|' + m.id;
       if (ledger[lk]) { bump('meetings', 'skipped'); continue; }
       try {
@@ -2463,12 +2533,24 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
           external_attendees: (x.external_attendees || []).filter(Boolean),
           outlook_linking_disabled: true, // copies must not create calendar events
         };
+        if (outlookNoted) delete body.outlook_linking_disabled;
         let created;
-        try { created = await tenantFetch('dest', '/cs/v2/meetings', { method: 'POST', body }); }
+        const post = async (b) => {
+          try { return await tenantFetch('dest', '/cs/v2/meetings', { method: 'POST', body: b }); }
+          catch (error) {
+            // Only the meeting owner may set the Outlook flags; for anyone else, leave them to the owner's own setting.
+            if (!/-> 403: .*outlook_/i.test(error.message) || !('outlook_linking_disabled' in b)) throw error;
+            const { outlook_linking_disabled, ...rest } = b;
+            if (!outlookNoted) { outlookNoted = true; out.warnings.push('Meetings — Outlook sync for the copies follows each owner\'s own Outlook setting (only the owner can change it).'); }
+            delete body.outlook_linking_disabled;
+            return tenantFetch('dest', '/cs/v2/meetings', { method: 'POST', body: rest });
+          }
+        };
+        try { created = await post(body); }
         catch (error) {
           if (!body.contact_attendee_keys.length || !/-> (400|404|422)/.test(error.message)) throw error;
           // Contacts come from each tenant's PSA; when one isn't in the destination, keep the meeting without them.
-          created = await tenantFetch('dest', '/cs/v2/meetings', { method: 'POST', body: { ...body, contact_attendee_keys: [] } });
+          created = await post({ ...body, contact_attendee_keys: [] });
           out.warnings.push('Meeting "' + body.title + '" — client contacts not found in the destination; attendees left off.');
         }
         await record(lk, created.id);
@@ -2493,7 +2575,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
   if (objects.tasks) tenantPhase('Copying tasks');
   if (objects.tasks) {
-    for (const t of await tenantPages('source', '/app/v1/tasks?' + clientFilter)) {
+    for (const t of await srcList('/app/v1/tasks?' + clientFilter, 'Tasks')) {
       const tid = t.engagement_action_id || t.id;
       const lk = dst.id + '|task|' + tid;
       if (ledger[lk]) { bump('tasks', 'skipped'); continue; }
@@ -2525,17 +2607,24 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   if (objects.agreements) tenantPhase('Copying agreements');
   if (objects.agreements) {
     let synced = 0;
-    for (const a of await tenantPages('source', '/cs/v1/agreements?' + clientFilter)) {
+    for (const a of await srcList('/cs/v1/agreements?' + clientFilter, 'Agreements')) {
       // PSA-synced agreements arrive through the destination's own PSA sync; only manual ones are copied.
       if (a.source && a.source !== 'Manual') { synced++; continue; }
       const lk = dst.id + '|agreement|' + a.id;
       if (ledger[lk]) { bump('agreements', 'skipped'); continue; }
       try {
         const x = (await tenantFetch('source', '/cs/v1/agreements/' + a.id))?.agreement || a;
+        // ScalePad requires billing cost = per-seat cost x seats whenever both are given.
+        const perSeat = x.billing_per_seat_cost_subunits ?? null;
+        const seats = x.billing_number_of_seats ?? null;
+        const billing = perSeat != null && seats != null ? Math.round(perSeat * seats) : (x.billing_cost_subunits ?? 0);
+        if (perSeat != null && seats != null && x.billing_cost_subunits != null && billing !== x.billing_cost_subunits) {
+          out.warnings.push('Agreement "' + x.name + '" — billing total set to per-seat cost × seats, as ScalePad requires.');
+        }
         const created = await tenantFetch('dest', '/cs/v1/agreements', { method: 'POST', body: { client_key: { id: dst.id }, create_payload: {
           title: x.name, category: x.category || null, impact: x.impact || 'Unspecified', status: x.status || 'Active', location: x.location || null,
           description: x.description || null, is_third_party: x.is_third_party ?? null, billing_cycle: x.billing_cycle || 'Unknown',
-          billing_cost_subunits: x.billing_cost_subunits ?? 0, billing_cost_currency_code: x.billing_cost_currency_code || x.currency_code || null,
+          billing_cost_subunits: billing, billing_cost_currency_code: x.billing_cost_currency_code || x.currency_code || null,
           billing_cost_type: x.billing_cost_type || 'Actual', billing_per_seat_cost_subunits: x.billing_per_seat_cost_subunits ?? null,
           billing_number_of_seats: x.billing_number_of_seats ?? null, billing_start_at: x.start_at || null, billing_is_auto_renew: x.is_auto_renew ?? null,
           end_at: x.end_at || null, should_budget_past_end_date: !!x.should_budget_past_end_date, notify_days_before_end_date: x.notify_days_before_end_date ?? 30,
@@ -2565,7 +2654,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   if (objects.deliverables) tenantPhase('Copying deliverables');
   if (objects.deliverables) {
     let custom = 0;
-    for (const dv of await tenantPages('source', '/cs/v1/deliverables?' + clientFilter)) {
+    for (const dv of await srcList('/cs/v1/deliverables?' + clientFilter, 'Deliverables')) {
       const lk = dst.id + '|deliverable|' + dv.id;
       if (ledger[lk]) { bump('deliverables', 'skipped'); continue; }
       const tpl = mapId('deliverableTemplates', dv.template_id);
@@ -2583,7 +2672,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
   if (objects.extras) tenantPhase('Copying initiative tags, links and files');
   if (objects.extras) {
-    const srcInits = await tenantPages('source', '/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id) + '&include_internal=true&include_unscheduled=true');
+    const srcInits = await srcList('/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id) + '&include_internal=true&include_unscheduled=true', 'Initiative extras');
     const destAssessments = {}; // dst assessment id -> Map(question title -> question id)
     for (const it of srcInits) {
       const dInit = dstOf('initiative', it.id);
@@ -2685,12 +2774,14 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   }
 
   // Goal → initiative links (both sides must have migrated).
-  if (objects.goals && objects.initiatives) tenantPhase('Linking goals and initiatives');
-  if (objects.goals && objects.initiatives) {
+  const linkGoals = objects.linkGoals || (objects.goals && objects.initiatives);
+  if (linkGoals) tenantPhase('Linking goals and initiatives');
+  if (linkGoals) {
+    if (objects.linkGoals) for (const g of await srcList(filt('goals'), 'Goal links')) { const d = dstOf('goal', g.id); if (d) goalMap[g.id] = d; }
     for (const [srcGoal, dstGoal] of Object.entries(goalMap)) {
       const links = await tenantFetch('source', '/lifecycle-manager/v1/goals/' + srcGoal + '/initiatives').catch(() => null);
       for (const srcInit of links?.initiative_ids || []) {
-        const dstInit = initiativeMap[srcInit];
+        const dstInit = initiativeMap[srcInit] || dstOf('initiative', srcInit);
         if (!dstInit) continue;
         await attempt(out.warnings, 'Link goal→initiative', () => tenantFetch('dest', '/lifecycle-manager/v1/goals/' + dstGoal + '/initiatives/' + dstInit, { method: 'PUT' }));
       }

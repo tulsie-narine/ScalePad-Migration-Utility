@@ -353,10 +353,10 @@ Not copied: clients, contacts, users, hardware, PSA-synced agreements, tickets a
 1. Paste the **source tenant's API key** and click **Connect source**. It's kept only for this browser session. The main screen shows both tenants by name, three settings rows and the client list.
 2. **Migration settings** picks the account setup and client data types. **Assessment templates** picks templates to copy (for example, to keep one tenant's templates in step with another's, select templates and no clients).
 3. **Owner matching** shows how many source owners will use the fallback. Owners, assignees, creators and evaluators are matched to active destination users by email, then by full name (only when exactly one user has it). Click a user to choose their destination user by hand, and set the **fallback owner** for anyone left unmatched.
-4. Tick the clients to copy. Each row shows its destination client underneath. Click the row to change it, or pick **Don't migrate**. A client with no match asks for a destination when you tick it.
+4. Tick the clients to copy. A matched client reads *Source → Destination* on one line; filter the list with **All / Matched / Unmatched**, and **Select matched** ticks every client that has a destination. Click a row to change its destination, or pick **Don't migrate**. A client with no match asks for a destination when you tick it.
 5. Click **Review migration**, check the summary, then **Migrate N clients**. There's no dry run, so start with one client.
 
-While it runs, the bar at the bottom of the panel shows the client and step. You can open other apps: the run keeps going, **Details** brings you back to its results, and a second start is refused until it finishes. Clients that fail stay ticked, so **Retry failed** runs just those again.
+While it runs, the bar at the bottom of the panel shows the client and step. You can open other apps: the run keeps going, **Details** brings you back to its results, and a second start is refused until it finishes. Clients that fail stay ticked, so **Retry failed** runs just those again. Each data type is copied as its own step, so one large client can't hit Chrome's five-minute limit, and a type the source licence doesn't include is skipped with a note instead of failing the client. Notes are written in plain language; **Copy details** copies the exact ScalePad responses for support.
 
 Items already copied are remembered **in this browser** and skipped next time. Import a backup before re-running on another computer, or records are created again.
 

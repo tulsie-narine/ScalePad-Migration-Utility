@@ -719,7 +719,7 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .nav-text small.is-accent { color: var(--success-fg); font-weight: 600; }
 .nav-value { font-size: 14px; color: var(--text-2); white-space: nowrap; }
 
-.list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 22px 2px 10px; }
+.list-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; margin: 22px 2px 10px; }
 .list-head h2 { font-size: 18px; font-weight: 700; }
 .list-head span { font-size: 14px; color: var(--text-2); white-space: nowrap; }
 .list-head .link-btn { font-size: 13px; }
@@ -769,3 +769,12 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .nav-row.has-value { grid-template-columns: 28px minmax(0,1fr) auto 20px; }
 .nav-row.no-icon.has-value { grid-template-columns: minmax(0,1fr) auto 20px; }
 .apps-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin: 20px 2px 0; font-size: 12px; color: var(--text-3); }
+
+/* Tenant clients: source → destination on one line; the skip choice stands apart */
+.pick-main strong.pair { display: block; }
+.pick-main .pair-arrow { color: var(--text-2); font-weight: 500; }
+.pick-row.is-skip { background: var(--danger-bg); }
+.pick-row.is-skip .pick-main strong { color: var(--danger-fg); }
+.pick-row.is-skip .pick-main small { color: var(--danger-fg); opacity: .85; }
+.pick-row.is-skip .pick-main:hover { background: #F3D8CF; }
+.pick-row.is-skip + .pick-row { border-top-color: #E9C9BE; }

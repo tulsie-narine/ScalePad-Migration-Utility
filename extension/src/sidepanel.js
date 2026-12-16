@@ -1931,7 +1931,10 @@ function renderTenantMain() {
   const cross = !t.status.sameTenant;
   const tp = tenantTplState();
   const q = window.Propel.normName(t.search);
-  const rows = t.clients.source.filter((c) => !q || window.Propel.normName(c.name).includes(q) || window.Propel.normName(tenantTarget(c)?.name || '').includes(q));
+  const searched = t.clients.source.filter((c) => !q || window.Propel.normName(c.name).includes(q) || window.Propel.normName(tenantTarget(c)?.name || '').includes(q));
+  const matchedAll = t.clients.source.filter((c) => tenantTarget(c)).length;
+  const filter = t.clientFilter || 'all';
+  const rows = searched.filter((c) => filter === 'all' || (filter === 'matched') === !!tenantTarget(c));
   const unmatched = tenantUnmatched().length;
   const ownerSub = t.usersLoading ? 'Comparing users…' : t.usersError ? 'Could not compare users' : !t.users ? '' : unmatched ? unmatched + ' using fallback' : 'All owners matched';
   const settings = h('div', { class: 'nav-list' },
@@ -1940,10 +1943,15 @@ function renderTenantMain() {
     cross ? navRow({ iconName: 'users', title: 'Owner matching', sub: ownerSub, subTone: unmatched || t.usersError ? 'is-warn' : null, onClick: () => tenantGo('owners') }) : '');
 
   const shown = rows.slice(0, t.limit);
-  const allShownOn = rows.length && rows.every((c) => t.selected.has(c.id));
+  const selectable = rows.filter((c) => tenantTarget(c));
+  const allShownOn = selectable.length && selectable.every((c) => t.selected.has(c.id));
+  const clientSeg = h('div', { class: 'seg seg-3 seg-accent', role: 'tablist', 'aria-label': 'Show clients' },
+    ...[['all', 'All', t.clients.source.length], ['matched', 'Matched', matchedAll], ['unmatched', 'Unmatched', t.clients.source.length - matchedAll]].map(([id, label, n]) => h('button', {
+      class: 'seg-btn' + (filter === id ? ' is-active' : ''), type: 'button', role: 'tab', 'aria-selected': String(filter === id),
+      onclick: () => { t.clientFilter = id; t.limit = 40; rerenderTenant(); } }, label, h('b', { text: String(n) }))));
   const list = h('div', { class: 'pick-list' },
     ...shown.map(renderTenantClientRow),
-    !rows.length ? h('p', { class: 'list-empty', text: t.search ? 'No client matches “' + t.search + '”.' : 'The source tenant has no clients.' }) : '',
+    !rows.length ? h('p', { class: 'list-empty', text: t.search ? 'No client matches “' + t.search + '”.' : filter === 'matched' ? 'No client has a destination yet.' : filter === 'unmatched' ? 'Every client has a destination.' : 'The source tenant has no clients.' }) : '',
     rows.length > t.limit ? h('button', { class: 'list-more', type: 'button', onclick: () => { t.limit += 40; rerenderTenant(); } }, 'Show more (' + (rows.length - t.limit) + ' left)') : '');
 
   const running = jobRunning('tenant-migration');
@@ -1955,14 +1963,12 @@ function renderTenantMain() {
   });
   return [tenantDirection(), settings,
     h('div', { class: 'list-head' }, h('h2', { text: 'Clients' }),
-      h('span', {}, t.selected.size + ' selected', rows.length ? ' · ' : '',
-        rows.length ? h('button', { class: 'link-btn', type: 'button', onclick: () => {
-          for (const c of rows) {
-            if (allShownOn) t.selected.delete(c.id);
-            else if (tenantTarget(c)) t.selected.add(c.id);
-          }
+      h('span', {}, t.selected.size + ' selected', selectable.length ? ' · ' : '',
+        selectable.length ? h('button', { class: 'link-btn', type: 'button', title: 'Selects clients that have a destination' + (q || filter !== 'all' ? ', in this list' : ''), onclick: () => {
+          for (const c of selectable) allShownOn ? t.selected.delete(c.id) : t.selected.add(c.id);
           rerenderTenant();
-        } }, allShownOn ? 'Clear' : q ? 'Select matching' : 'Select all') : '')),
+        } }, allShownOn ? 'Clear' : 'Select matched') : '')),
+    clientSeg,
     searchBox(t.search, 'Search clients', (v) => { t.search = v; t.limit = 40; rerenderTenant(); }, 'tenant-clients'),
     list,
     h('button', { class: 'link-btn', type: 'button', style: 'margin-top:14px', onclick: async () => {
@@ -1985,8 +1991,11 @@ function renderTenantClientRow(src) {
   return h('div', { class: 'pick-row' },
     h('label', { class: 'pick-check' }, box),
     h('button', { class: 'pick-main', type: 'button', 'aria-label': src.name + ': destination ' + (target ? target.name : 'not chosen') + '. Change destination', onclick: () => tenantGo('dest:' + src.id) },
-      h('span', {}, h('strong', { text: src.name }),
-        h('small', { class: target ? null : 'is-warn', text: target ? target.name + (done && !t.run.running ? ' · ' + done.status : '') : 'Choose destination' })),
+      target
+        ? h('span', {}, h('strong', { class: 'pair' }, h('span', { text: src.name }), h('span', { class: 'pair-arrow', 'aria-hidden': 'true', text: ' → ' }), h('span', { text: target.name })),
+          h('small', { text: (src.id in t.mapping ? 'Set by you' : 'Matched by name') + (done && !t.run.running ? ' · ' + done.status : '') }))
+        : h('span', {}, h('strong', { text: src.name }),
+          h('small', { class: t.mapping[src.id] === '' ? null : 'is-warn', text: t.mapping[src.id] === '' ? 'Not migrated' : 'Choose destination' })),
       icon('chevron')));
 }
 
@@ -2039,11 +2048,12 @@ function renderTenantOwners() {
   const rows = t.users.rows;
   const unmatched = rows.filter((r) => !r.destId);
   const q = (t.ownerSearch || '').trim().toLowerCase();
-  const tab = t.ownersTab === 'all' || !unmatched.length ? 'all' : 'unmatched';
-  const list = (tab === 'all' ? rows : unmatched).filter((r) => !q || (r.sourceName + ' ' + (r.sourceEmail || '')).toLowerCase().includes(q));
+  const matched = rows.filter((r) => r.destId);
+  const tab = t.ownersTab === 'unmatched' && !unmatched.length ? 'all' : t.ownersTab || 'unmatched';
+  const list = (tab === 'all' ? rows : tab === 'matched' ? matched : unmatched).filter((r) => !q || (r.sourceName + ' ' + (r.sourceEmail || '')).toLowerCase().includes(q));
   const destName = (id) => t.users.destUsers.find((u) => u.id === id)?.name || 'Destination user';
-  const seg = h('div', { class: 'seg seg-accent', role: 'tablist' },
-    ...[['unmatched', 'Unmatched', unmatched.length], ['all', 'All', rows.length]].map(([id, label, n]) => h('button', {
+  const seg = h('div', { class: 'seg seg-3 seg-accent', role: 'tablist' },
+    ...[['unmatched', 'Unmatched', unmatched.length], ['matched', 'Matched', matched.length], ['all', 'All', rows.length]].map(([id, label, n]) => h('button', {
       class: 'seg-btn' + (tab === id ? ' is-active' : ''), type: 'button', role: 'tab', 'aria-selected': String(tab === id),
       onclick: () => { t.ownersTab = id; rerenderTenant(); } }, label, h('b', { text: String(n) }))));
   return [
@@ -2103,7 +2113,7 @@ function renderTenantDestPick(srcId) {
     t.pendingSelect = null; t.destSearch = ''; t.destLimit = 60;
     tenantBack();
   };
-  const row = (id, title, sub) => h('div', { class: 'pick-row is-plain' + ((current?.id || null) === id ? ' is-chosen' : '') },
+  const row = (id, title, sub, extra = '') => h('div', { class: 'pick-row is-plain' + extra + ((current?.id || null) === id ? ' is-chosen' : '') },
     h('span', { class: 'pick-icon' }, h('span', { class: 'pick-radio' })),
     h('button', { class: 'pick-main', type: 'button', 'aria-pressed': String((current?.id || null) === id), onclick: () => choose(id) },
       h('span', {}, h('strong', { text: title }), sub ? h('small', { text: sub }) : ''), ''));
@@ -2112,7 +2122,7 @@ function renderTenantDestPick(srcId) {
     h('p', { class: 'screen-sub', text: 'Where ' + src.name + ' is copied to in ' + (t.names.dest || 'the destination tenant').replace(/\.$/, '') + '.' }),
     searchBox(t.destSearch || '', 'Search destination clients', (v) => { t.destSearch = v; t.destLimit = 60; rerenderTenant(); }, 'tenant-dest'),
     h('div', { class: 'pick-list' },
-      q ? '' : row(null, 'Don’t migrate', 'Leave this client out'),
+      q ? '' : row(null, 'Don’t migrate', 'Leave this client out', ' is-skip'),
       ...dests.slice(0, limit).map((d) => row(d.id, d.name, current?.id === d.id && !(src.id in t.mapping) ? 'Matched by name' : '')),
       !dests.length ? h('p', { class: 'list-empty', text: 'No destination client matches.' }) : '',
       dests.length > limit ? h('button', { class: 'list-more', type: 'button', onclick: () => { t.destLimit = limit + 60; rerenderTenant(); } }, 'Show more (' + (dests.length - limit) + ' left)') : ''),
@@ -2204,6 +2214,49 @@ function renderTenantReview() {
     h('p', { class: 'field-help', style: 'margin-top:12px', text: 'This creates records in ScalePad CS. Anything copied before is skipped, so a re-run only fills gaps.' })];
 }
 
+const TENANT_NO_ANSWER = 'the background worker stopped before answering';
+
+const FEATURE_NAMES = { FeatureGoal: 'Goals', FeatureScorecardRoadmap: 'Roadmaps', FeatureAssessment: 'Assessments', FeatureMeeting: 'Meetings', FeatureAgreement: 'Agreements', FeatureDeliverable: 'Deliverables', FeatureTask: 'Tasks' };
+
+/**
+ * A plain-language version of a migration note. The raw text stays available (tooltip and Copy details)
+ * for support; this is what the operator reads.
+ */
+function tenantFriendly(raw) {
+  const out = tenantFriendlyText(raw);
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+function tenantFriendlyText(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return 'Something stopped this step without an error message. Run the migration again: anything already copied is skipped.';
+  const m = text.match(/^(.*?):?\s*LMX API (GET|POST|PUT|PATCH|DELETE) (\S+) -> (\d{3}):\s*(.*)$/s);
+  const what = m ? m[1].trim() : (text.match(/^([^:]{1,80}):\s/) || [])[1] || '';
+  const lead = what ? what + ': ' : '';
+  if (/message port closed|No response from the extension|background worker stopped/i.test(text)) {
+    return lead + 'the copy was interrupted (Chrome restarted the extension’s background worker). Run the migration again: anything already copied is skipped.';
+  }
+  if (!m) {
+    if (/is not a function|Cannot read propert|is not iterable/i.test(text)) return (what || 'This record') + ': the utility couldn’t read this record from ScalePad (a bug in the utility). Use Copy details and send it to the utility’s maintainer.';
+    return text;
+  }
+  const [, , , , code, detailRaw] = m;
+  const detail = detailRaw.replace(/\s*Please ensure that the request follows the API specification in the documentation\.?/i, '').trim();
+  const feature = detail.match(/Permissions missing: (Feature\w+)/);
+  if (feature) return lead + 'not copied — the ScalePad licence doesn’t include ' + (FEATURE_NAMES[feature[1]] || feature[1].replace(/^Feature/, '')) + ' for this client. Assign a licence that does, then run again.';
+  if (/firewall/i.test(detail)) return lead + 'ScalePad’s API firewall blocked some of the text. Edit that text in the source (it looks like code to the firewall), then run again.';
+  if (/BillingCostSubunits must equal/i.test(detail)) return lead + 'the billing total must equal the per-seat cost × the number of seats. Fix the agreement’s billing in the source, then run again.';
+  if (/outlook_/i.test(detail)) return lead + 'only the meeting’s owner can change its Outlook settings. Run again: the utility now leaves them to the owner.';
+  if (/Invalid configuration for component '([^']+)'/.test(detail)) return lead + 'the “' + detail.match(/component '([^']+)'/)[1] + '” section’s settings don’t fit the destination (it points at something only the source has). Run again, or add that section by hand.';
+  if (code === '401') return lead + 'the API key was refused. Check that the key is still valid.';
+  if (code === '403') return lead + 'ScalePad refused this (no permission). ' + detail;
+  if (code === '404') return lead + 'ScalePad couldn’t find it (it may have been deleted).';
+  if (code === '409') return lead + 'it already exists in the destination.';
+  if (code === '429') return lead + 'ScalePad asked the utility to slow down. Run again in a few minutes.';
+  if (/^5/.test(code)) return lead + 'ScalePad had a server error (' + code + '). Run again; if it keeps happening, use Copy details and report it to ScalePad.';
+  return lead + 'ScalePad rejected it: ' + (detail.replace(/\.$/, '') || 'no reason given') + '.';
+}
+
 async function runTenantMigration() {
   const t = tenantState();
   const cross = !t.status?.sameTenant;
@@ -2215,7 +2268,7 @@ async function runTenantMigration() {
   // Account setup runs first (even with nothing selected) so client records can map tags, statuses, meeting types and templates.
   const setup = cross && (items.length || account.length) ? { src: { name: 'Account setup' }, dst: { name: t.names.dest || 'destination tenant' }, status: 'queued', counts: {}, warnings: [], errors: [], account: true } : null;
   const tplItem = tpl.length ? { src: { name: 'Assessment templates' }, dst: { name: tpl.length + ' selected' }, status: 'queued', counts: {}, warnings: [], errors: [], templates: true } : null;
-  const run = { running: true, items: [setup, tplItem, ...items].filter(Boolean), done: 0, phase: '', subphase: '', current: null, startedAt: Date.now() };
+  const run = { running: true, items: [tplItem, setup, ...items].filter(Boolean), done: 0, phase: '', subphase: '', current: null, startedAt: Date.now() };
   const clientTotal = items.length;
   if (!startJob('tenant-migration', {
     title: 'Tenant migration',
@@ -2239,19 +2292,14 @@ async function runTenantMigration() {
   rerenderTenant();
   $('main').scrollTop = 0;
   const finish = async (item, area) => {
+    item.raw = [...item.errors, ...item.warnings];
+    item.errors = item.errors.map(tenantFriendly);
     item.status = item.errors.length ? (Object.values(item.counts).some((c) => c.created) ? 'partial' : 'failed') : item.warnings.length ? 'warning' : 'done';
     setItemIssues('tenant', area, [...item.errors.map((e) => ({ severity: 'error', detail: e })), ...item.warnings.map((w) => ({ severity: 'warning', detail: w }))]);
     await saveIssues();
     run.done++;
     rerenderTenant();
   };
-  if (setup) {
-    setup.status = 'running'; run.current = setup; run.subphase = account.length ? 'Copying' : 'Matching';
-    rerenderTenant();
-    const res = await send({ type: 'TENANT_ACCOUNT_SETUP', payload: { types: account, userMap: tenantUserMap() } });
-    if (res.ok) Object.assign(setup, res.data); else setup.errors.push(res.error);
-    await finish(setup, 'Account setup');
-  }
   if (tplItem) {
     tplItem.status = 'running'; run.current = tplItem;
     const counts = { created: 0, skipped: 0, failed: 0 };
@@ -2271,13 +2319,32 @@ async function runTenantMigration() {
     run.subphase = '';
     await finish(tplItem, 'Assessment templates');
   }
+  if (setup) {
+    setup.status = 'running'; run.current = setup; run.subphase = account.length ? 'Copying' : 'Matching';
+    rerenderTenant();
+    const res = await send({ type: 'TENANT_ACCOUNT_SETUP', payload: { types: account, userMap: tenantUserMap() } });
+    if (res.ok) Object.assign(setup, res.data); else setup.errors.push(res.error || TENANT_NO_ANSWER);
+    await finish(setup, 'Account setup');
+  }
   for (const item of items) {
     item.status = 'running'; run.current = item; run.subphase = 'Starting';
     rerenderTenant();
-    const res = await send({ type: 'TENANT_MIGRATE_CLIENT', payload: {
-      src: item.src, dst: item.dst, objects: Object.fromEntries([...t.objects].map((o) => [o, true])), primaryUserId: t.ownerId, userMap: tenantUserMap(),
-    } });
-    if (res.ok) Object.assign(item, res.data); else item.errors.push(res.error);
+    // One request per data type: Chrome stops any single background request after 5 minutes, which a large client can need.
+    const parts = Object.keys(TENANT_OBJECTS).filter((o) => t.objects.has(o));
+    if (t.objects.has('goals') && t.objects.has('initiatives')) parts.push('linkGoals');
+    for (const part of parts) {
+      const res = await send({ type: 'TENANT_MIGRATE_CLIENT', payload: {
+        src: item.src, dst: item.dst, objects: { [part]: true }, primaryUserId: t.ownerId, userMap: tenantUserMap(),
+      } });
+      if (res.ok) {
+        for (const [k, c] of Object.entries(res.data.counts || {})) {
+          const into = item.counts[k] = item.counts[k] || { created: 0, skipped: 0, failed: 0 };
+          for (const f of ['created', 'skipped', 'failed']) into[f] += c[f] || 0;
+        }
+        item.warnings.push(...(res.data.warnings || []));
+        item.errors.push(...(res.data.errors || []));
+      } else item.errors.push((TENANT_OBJECTS[part] || 'Goal links') + ': ' + (res.error || TENANT_NO_ANSWER));
+    }
     run.subphase = '';
     await finish(item, item.src.name + ' → ' + item.dst.name);
   }
@@ -2309,7 +2376,8 @@ function renderTenantResults() {
         h('small', { text: i.status === 'running' && run.subphase ? run.subphase + '…' : counts(i) || (i.status === 'queued' ? 'Queued' : '') })),
       h('span', { class: 'chip ' + tone[i.status], text: label[i.status] }),
       (i.errors.length || i.warnings.length) ? h('details', { class: 'q-weights' }, h('summary', {}, (i.errors.length + i.warnings.length) + ' note(s)'),
-        h('ul', { class: 'run-warnings' }, ...i.errors.map((e) => h('li', { text: e })), ...i.warnings.slice(0, 40).map((w) => h('li', { class: 'is-info', text: w })))) : ''))),
+        h('ul', { class: 'run-warnings' }, ...i.errors.map((e) => h('li', { text: e })), ...i.warnings.slice(0, 40).map((w) => h('li', { class: 'is-info', text: w }))),
+        i.raw?.length ? h('button', { class: 'link-btn', type: 'button', style: 'margin-top:6px', onclick: async () => { await navigator.clipboard.writeText(i.src.name + (i.account || i.templates ? '' : ' → ' + i.dst.name) + '\n' + i.raw.map((x) => '- ' + x).join('\n')); showToast('Details copied.'); } }, 'Copy details') : '') : ''))),
     h('p', { class: 'field-help', style: 'margin-top:12px', text: 'Problems are also listed under Apps › Migration issues.' })];
 }
 
