@@ -1045,6 +1045,9 @@ async function cleanupDeleteType({ clientId, type, jobId, base = 0, grand = 0, l
     if (jobId) emitProgress(jobId, label + ' ' + n + ' of ' + ids.length, Math.min(base + n, grand || base + n), grand || base + ids.length, n === ids.length);
     await sleep(120);
   }
+  // Forget migration history for records that no longer exist, so the next migration copies them again.
+  const LEDGER_OF = { 'action-items': 'task', notes: 'note', assessments: 'assessment', deliverables: 'deliverable', meetings: 'meeting', contracts: 'agreement', goals: 'goal', initiatives: 'initiative' };
+  if (LEDGER_OF[type]) await healLedger(clientId, [LEDGER_OF[type]]).catch(() => 0);
   return { type, total: ids.length, deleted, failures };
 }
 
@@ -1720,6 +1723,37 @@ async function tenantRecord(key, dstId) {
   const l = await tenantLedger();
   l[key] = dstId;
   await chrome.storage.local.set({ [TENANT_LEDGER_KEY]: l });
+}
+
+// A ledger entry points at the destination record a source record was copied to. When that record has been deleted
+// (clean up, or by hand), the entry is stale and would make a re-run skip it as "already migrated". Only a 404 on
+// the destination record itself drops an entry, so a listing hiccup can never cause duplicates.
+const LEDGER_GET = {
+  initiative: (id) => '/cs/v1/initiatives/' + id, goal: (id) => '/cs/v1/goals/' + id, meeting: (id) => '/cs/v1/meetings/' + id,
+  note: (id) => '/cs/v1/notes/' + id, assessment: (id) => '/cs/v1/assessments/' + id, agreement: (id) => '/cs/v1/agreements/' + id,
+  deliverable: (id) => '/cs/v1/deliverables/' + id, task: (id) => '/app/v1/tasks/' + id,
+};
+async function healLedger(dstClientId, types) {
+  const ledger = await tenantLedger();
+  const stale = [];
+  for (const t of types) {
+    const get = LEDGER_GET[t];
+    if (!get) continue;
+    const prefix = dstClientId + '|' + t + '|';
+    for (const [k, v] of Object.entries(ledger)) {
+      if (!k.startsWith(prefix)) continue;
+      if (!v || v === 'created' || typeof v !== 'string') { stale.push(k); continue; }
+      try { await tenantFetch('dest', get(encodeURIComponent(v))); }
+      catch (error) { if (/-> 404/.test(error.message)) stale.push(k); }
+    }
+  }
+  if (stale.length) {
+    const l = await tenantLedger();
+    for (const k of stale) delete l[k];
+    if (types.includes('initiative')) for (const k of Object.keys(l)) if (k.startsWith(dstClientId + '|initiative-extras|')) delete l[k];
+    await chrome.storage.local.set({ [TENANT_LEDGER_KEY]: l });
+  }
+  return stale.length;
 }
 
 const cleanLines = (lines) => (lines || []).map(({ item_id, product_id, assigned_asset_count, ...rest }) => rest);
@@ -2452,6 +2486,14 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
     out.warnings.push(recordName + " — " + label + " \"" + (sourceEmail || sourceId) + "\" has no matching destination user; " + (primaryUserId ? "assigned the default user." : "left unassigned."));
     return primaryUserId || null;
   };
+  // Drop ledger entries whose destination record was deleted since the last run, so those records are copied again.
+  {
+    const OBJ_LEDGER = { initiatives: 'initiative', goals: 'goal', notes: 'note', assessments: 'assessment', meetings: 'meeting', tasks: 'task', agreements: 'agreement', deliverables: 'deliverable' };
+    const want = new Set(Object.keys(OBJ_LEDGER).filter((k) => objects[k]).map((k) => OBJ_LEDGER[k]));
+    if (objects.extras || objects.linkGoals) { want.add('initiative'); want.add('goal'); }
+    const healed = await healLedger(dst.id, [...want]).catch(() => 0);
+    if (healed) { for (const k of Object.keys(ledger)) delete ledger[k]; Object.assign(ledger, await tenantLedger()); out.warnings.push(healed + ' earlier-migrated record(s) no longer exist in the destination, so they are being copied again.'); }
+  }
   const filt = (type) => '/lifecycle-manager/v1/' + type + '?filter%5Bclient.id%5D=' + encodeURIComponent(src.id);
   // A source list the licence doesn't cover has nothing to copy: note it and carry on with the other types.
   const srcList = async (path, label) => {
