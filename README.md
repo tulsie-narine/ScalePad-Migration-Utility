@@ -541,6 +541,17 @@ Every item is also collected in **Migration issues**: the number on the **Apps**
 
 ## For developers
 
+### Progress and loading feedback
+
+Every long operation reports to the one bar under the header, so every app looks and behaves the same:
+
+- `startJob(id, { title, read, openDetails, isOpen })` is for runs. `read()` returns `{ running, done, total, status, tone }`.
+- `startLoad(id, { title, total })` is for loads and short actions. Call `load.progress(done, label)` as steps finish, then `load.finish(text)`, `load.warn(text)` or `load.fail(text)`. A load clears itself shortly after it succeeds. A failed or partial one stays, with **Report a problem**, and its result goes into the diagnostic log.
+- `sendTracked(id, title, label, message)` wraps one background request in a load.
+- Background workers report finer progress with `emitProgress(jobId, text, done, total)`. The panel reads it with `jobProgress(id)` inside a job's `read()`. ControlMap tenant migration and workstream sync use this.
+
+New screens should use these rather than their own `loading` text or inline progress bar.
+
 ```text
 extension/
 ├── manifest.json               Chrome extension manifest (MV3)

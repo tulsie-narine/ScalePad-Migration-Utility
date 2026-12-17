@@ -586,7 +586,7 @@ function openReportProblem(context = {}) {
 // the shell draws them. Long-running work registers a job (startJob) so its status and Details stay
 // in the bar wherever the operator goes, and a second start of the same job is refused.
 
-const shell = { bar: null, jobs: new Map(), tick: null };
+const shell = { bar: null, jobs: new Map(), tick: null, progress: {} };
 
 function setActionBar(spec) {
   shell.bar = spec && (spec.actions?.length || spec.info) ? spec : null;
@@ -639,12 +639,13 @@ function renderJobStrip() {
     if (!p.running && !job.finished) {
       job.finished = Date.now();
       const status = p.tone === 'failed' ? 'failed' : p.tone === 'warn' ? 'partial' : 'completed';
-      window.ScalePadDiagnostics?.finish(status, {
+      if (job.diag !== false) window.ScalePadDiagnostics?.finish(status, {
         message: p.status || 'Workflow ' + status + '.',
         counters: { total: p.total || 0, completed: p.done || 0 },
       });
     }
-    const pct = p.total ? Math.round((Math.min(p.done, p.total) / p.total) * 100) : (p.running ? 5 : 100);
+    const rawPct = p.total ? Math.round((Math.min(p.done, p.total) / p.total) * 100) : (p.running ? 5 : 100);
+    const pct = p.running ? Math.max(5, Math.min(rawPct, 99)) : rawPct; // a running job always shows movement and never reads as finished
     const onDetails = !!job.isOpen?.();
     const key = job.id + '|' + job.started + '|' + onDetails + '|' + !!p.running;
     if (strip.dataset.key !== key) {
@@ -685,15 +686,66 @@ function syncBarHeight() {
  * own state; `openDetails()` navigates to its results; `isOpen()` says whether those are on screen.
  * Returns false, and starts nothing, if the same job is already running.
  */
-function startJob(id, { title, read, openDetails, isOpen }) {
+function startJob(id, { title, read, openDetails, isOpen, diag = true }) {
   const existing = shell.jobs.get(id);
   if (existing && existing.read().running) { showToast(title + ' is already running.'); return false; }
-  window.ScalePadDiagnostics?.start({ workflowId: id, workflowName: title, runTrigger: 'user' });
-  shell.jobs.set(id, { id, title, read, openDetails, isOpen, started: Date.now(), finished: 0, dismissed: false });
+  if (diag) window.ScalePadDiagnostics?.start({ workflowId: id, workflowName: title, runTrigger: 'user' });
+  delete shell.progress[id];
+  shell.jobs.set(id, { id, title, read, openDetails, isOpen, diag, started: Date.now(), finished: 0, dismissed: false });
   renderShellBar();
   return true;
 }
 function jobRunning(id) { return !!shell.jobs.get(id)?.read().running; }
+
+/** Progress a background worker reports for a job: { text, done, total } (see emitProgress in background.js). */
+function jobProgress(id) { return shell.progress[id] || null; }
+
+/**
+ * A short job for loading or reading something, shown on the same bar as a run: a title, a live status line,
+ * a progress bar, and on failure a Report a problem button. Loads clear themselves a moment after they succeed.
+ *   const load = startLoad('tenant-load', { title: 'Loading tenants', total: 4 });
+ *   load.progress(1, 'Reading account setup…');   // steps finished so far, and what is happening now
+ *   load.finish('208 clients loaded');            // or load.warn(text) / load.fail(text)
+ * Returns an inert handle when the same load is already running, so callers need no guard.
+ */
+function startLoad(id, { title, total = 1 } = {}) {
+  const inert = { active: false, progress() {}, detail() {}, finish() {}, warn() {}, fail() {} };
+  const existing = shell.jobs.get(id);
+  if (existing && existing.read().running) return inert;
+  const L = { done: 0, label: 'Starting…', running: true, tone: '', final: '' };
+  const ok = startJob(id, {
+    title, diag: false,
+    read: () => ({ running: L.running, done: L.running ? L.done : total, total, status: L.running ? L.label : L.final, tone: L.tone }),
+    openDetails: () => {}, isOpen: () => true,
+  });
+  if (!ok) return inert;
+  const job = shell.jobs.get(id);
+  const end = (tone, message, eventType) => {
+    if (!L.running) return;
+    L.running = false; L.tone = tone; L.final = message;
+    window.ScalePadDiagnostics?.record({ eventType, severity: tone === 'failed' ? 'error' : tone === 'warn' ? 'warning' : 'info', stepName: title, message });
+    renderJobStrip();
+    if (!tone) setTimeout(() => { if (shell.jobs.get(id) === job) { job.dismissed = true; renderJobStrip(); } }, 2500);
+  };
+  return {
+    active: true,
+    progress(done, label) { L.done = Math.min(Math.max(done, 0), total); if (label) L.label = label; renderJobStrip(); },
+    detail(label) { if (label) L.label = label; renderJobStrip(); },
+    finish(message) { end('', message || title + ' · done', 'load_completed'); },
+    warn(message) { end('warn', message, 'load_warning'); },
+    fail(message) { end('failed', message, 'load_failed'); },
+  };
+}
+
+/** One request to the background worker, shown on the shared bar from start to finish. */
+async function sendTracked(id, title, label, message, doneText) {
+  const load = startLoad(id, { title });
+  load.progress(0, label);
+  const res = await send(message);
+  if (res.ok) load.finish(doneText || title + ' · done');
+  else load.fail(title + ' failed · ' + (res.error || 'Unknown error'));
+  return res;
+}
 
 function openUtilityById(id) {
   const utility = utilityById(id);
@@ -1679,7 +1731,7 @@ async function psaHaloConnect() {
   const granted = await chrome.permissions.request({ origins: ['https://' + host + '/*'] }).catch(() => false);
   if (!granted) { p.error = 'Chrome access to ' + host + ' is needed to set up Halo.'; return rerenderPsa(); }
   p.busy = true; p.error = null; p.url = url; p.clientId = clientId; rerenderPsa();
-  const res = await send({ type: 'HALO_SETUP_CONNECT', payload: { url, clientId, clientSecret } });
+  const res = await sendTracked('halo-connect', 'Connecting Halo', 'Checking the Halo connection…', { type: 'HALO_SETUP_CONNECT', payload: { url, clientId, clientSecret } });
   p.busy = false;
   if (!res.ok) { p.error = res.error; return rerenderPsa(); }
   p.status = res.data;
@@ -1691,7 +1743,7 @@ async function psaHaloConnect() {
 async function psaHaloScan() {
   const p = psaState();
   p.busy = true; p.error = null; p.plan = null; p.phase = 'Reading Halo and ScalePad CS…'; rerenderPsa();
-  const res = await send({ type: 'HALO_SETUP_SCAN' });
+  const res = await sendTracked('halo-scan', 'Reading Halo', 'Reading Halo and ScalePad CS…', { type: 'HALO_SETUP_SCAN' });
   p.busy = false; p.phase = '';
   if (!res.ok) { p.error = res.error; return rerenderPsa(); }
   const s = res.data;
@@ -1709,7 +1761,7 @@ async function psaHaloRun(dryRun) {
   const payload = { ticketTypeIds: [...p.types], workflowIds: [...p.workflows], roles: [...p.roles], dryRun };
   if (!dryRun && !confirm('Set up the Send to Account Manager button in ' + p.scan.base + '?\n\nThis changes Halo configuration: a ticket field, ' + payload.ticketTypeIds.length + ' ticket type(s), a ticket action, ' + payload.workflowIds.length + ' workflow(s), a custom integration and a runbook. Ticket types and workflows are saved first, and Uninstall removes what this creates.')) return;
   p.busy = true; p.error = null; p.phase = dryRun ? 'Working out the changes…' : 'Setting up Halo…'; rerenderPsa();
-  const res = await send({ type: 'HALO_SETUP_RUN', payload });
+  const res = await sendTracked('halo-run', 'Setting up Halo', 'Working out and applying the Halo changes…', { type: 'HALO_SETUP_RUN', payload });
   p.busy = false; p.phase = '';
   if (!res.ok) { p.error = res.error; return rerenderPsa(); }
   if (dryRun) p.plan = res.data; else {
@@ -1724,7 +1776,7 @@ async function psaHaloUninstall() {
   const p = psaState();
   if (!confirm('Remove the Send to Account Manager setup this utility created in ' + p.scan.base + '?\n\nThe trigger, runbook, integration, button and role field it created are deleted, and the field and button are taken off the ticket types and workflows it changed. Tasks already created in ScalePad CS stay.')) return;
   p.busy = true; p.error = null; p.phase = 'Removing…'; rerenderPsa();
-  const res = await send({ type: 'HALO_SETUP_UNINSTALL' });
+  const res = await sendTracked('halo-uninstall', 'Removing the Halo setup', 'Removing what the setup created in Halo…', { type: 'HALO_SETUP_UNINSTALL' });
   p.busy = false; p.phase = '';
   if (!res.ok) { p.error = res.error; return rerenderPsa(); }
   p.removed = res.data; p.result = null;
@@ -1757,7 +1809,7 @@ async function atConnectRun() {
   const granted = await chrome.permissions.request({ origins: ['https://*.autotask.net/*', 'https://api.cloudflare.com/*', 'https://*.workers.dev/*'] }).catch(() => false);
   if (!granted) { a.error = 'Chrome access to Autotask, Cloudflare and workers.dev is needed.'; return rerenderPsa(); }
   a.busy = true; a.error = null; a.phase = 'Checking Autotask and Cloudflare…'; rerenderPsa();
-  const res = await send({ type: 'AT_SETUP_CONNECT', payload });
+  const res = await sendTracked('at-connect', 'Connecting Autotask', 'Checking Autotask and Cloudflare…', { type: 'AT_SETUP_CONNECT', payload });
   a.busy = false; a.phase = '';
   if (!res.ok) { a.error = res.error; return rerenderPsa(); }
   a.status = res.data;
@@ -1769,7 +1821,7 @@ async function atConnectRun() {
 async function atScanRun() {
   const a = atState();
   a.busy = true; a.error = null; a.plan = null; a.phase = 'Reading Autotask, Cloudflare and ScalePad CS…'; rerenderPsa();
-  const res = await send({ type: 'AT_SETUP_SCAN' });
+  const res = await sendTracked('at-scan', 'Reading Autotask', 'Reading Autotask, Cloudflare and ScalePad CS…', { type: 'AT_SETUP_SCAN' });
   a.busy = false; a.phase = '';
   if (!res.ok) { a.error = res.error; return rerenderPsa(); }
   a.scan = res.data;
@@ -1781,7 +1833,7 @@ async function atRun(dryRun) {
   const a = atState();
   if (!dryRun && !confirm('Set up Send to Account Manager for Autotask?\n\nThis creates up to three ticket fields in Autotask (Autotask cannot delete fields later, only switch them off), deploys the Worker "' + (a.form.worker || 'scalepad-cs-autotask') + '" to your Cloudflare account, and registers a ticket webhook.')) return;
   a.busy = true; a.error = null; a.phase = dryRun ? 'Working out the changes…' : 'Setting up… deploying the Worker can take a minute.'; rerenderPsa();
-  const res = await send({ type: 'AT_SETUP_RUN', payload: { roles: [...a.roles], dryRun } });
+  const res = await sendTracked('at-run', 'Setting up Autotask', 'Applying the changes. Deploying the Worker can take a minute…', { type: 'AT_SETUP_RUN', payload: { roles: [...a.roles], dryRun } });
   a.busy = false; a.phase = '';
   if (!res.ok) { a.error = res.error; return rerenderPsa(); }
   if (dryRun) a.plan = res.data; else { a.result = res.data; a.plan = null; await recordEvent('Set up Send to Account Manager in Autotask', res.data.workerUrl); await atScanRun(); }
@@ -1791,7 +1843,7 @@ async function atRun(dryRun) {
 async function atHealthRun() {
   const a = atState();
   a.busy = true; a.error = null; a.phase = 'Checking the Worker…'; rerenderPsa();
-  const res = await send({ type: 'AT_SETUP_HEALTH' });
+  const res = await sendTracked('at-health', 'Checking the Worker', 'Checking the Worker…', { type: 'AT_SETUP_HEALTH' });
   a.busy = false; a.phase = '';
   if (!res.ok) a.error = res.error; else a.health = res.data;
   rerenderPsa();
@@ -1801,7 +1853,7 @@ async function atUninstallRun() {
   const a = atState();
   if (!confirm('Remove the Autotask setup this utility created?\n\nThe ticket webhook and the Cloudflare Worker are deleted. Autotask cannot delete ticket fields, so the fields it created are switched off instead. Tasks already in ScalePad CS stay.')) return;
   a.busy = true; a.error = null; a.phase = 'Removing…'; rerenderPsa();
-  const res = await send({ type: 'AT_SETUP_UNINSTALL' });
+  const res = await sendTracked('at-uninstall', 'Removing the Autotask setup', 'Removing what the setup created…', { type: 'AT_SETUP_UNINSTALL' });
   a.busy = false; a.phase = '';
   if (!res.ok) { a.error = res.error; return rerenderPsa(); }
   a.removed = res.data; a.result = null;
@@ -2020,9 +2072,12 @@ async function cmtLoadClients() {
   t.loading = true;
   t.error = null;
   rerenderCmt();
+  const load = startLoad('cmt-load', { title: 'Loading ControlMap clients' });
+  load.progress(0, 'Reading clients from both ControlMap tenants…');
   const res = await send({ type: 'CMT_CLIENTS' });
   t.loading = false;
-  if (!res.ok) { t.error = res.error; return rerenderCmt(); }
+  if (!res.ok) { t.error = res.error; load.fail('Could not read ControlMap clients · ' + res.error); return rerenderCmt(); }
+  load.finish((res.data?.source || []).length + ' source and ' + (res.data?.dest || []).length + ' destination clients loaded');
   t.clients = res.data;
   // Offer the obvious pairing, which the user can override.
   if (!t.sourceId && t.clients.source?.length) t.sourceId = t.clients.source[0].id;
@@ -2060,9 +2115,12 @@ async function cmtRun(dryRun) {
   if (!dryRun && !confirm('Copy ' + [...t.objects].map((k) => CMT_OBJECTS[k]).join(', ') + '\n\nfrom "' + src.name + '" into "' + dst.name + '"?\n\nThis creates records in the destination ControlMap tenant.')) return;
   if (!startJob('controlmap-tenant', {
     title: dryRun ? 'ControlMap dry run' : 'ControlMap tenant migration',
-    read: () => ({ running: !!t.busy, done: t.busy ? 0 : 1, total: 1,
-      status: t.busy ? src.name + ' → ' + dst.name + ' · ' + (t.phase || 'working') : t.error ? 'Failed · ' + t.error : 'Finished · ' + src.name + ' → ' + dst.name,
-      tone: t.error ? 'failed' : '' }),
+    read: () => {
+      const pr = jobProgress('controlmap-tenant');
+      return { running: !!t.busy, done: t.busy ? (pr?.done || 0) : 1, total: t.busy ? (pr?.total || 1) : 1,
+        status: t.busy ? src.name + ' → ' + dst.name + ' · ' + (pr?.text || t.phase || 'working') : t.error ? 'Failed · ' + t.error : 'Finished · ' + src.name + ' → ' + dst.name,
+        tone: t.error ? 'failed' : '' };
+    },
     openDetails: () => openUtilityById('controlmap-tenant'),
     isOpen: () => state.view === 'utility' && state.utilityId === 'controlmap-tenant',
   })) return;
@@ -2246,12 +2304,15 @@ async function applyTemplateResponse() {
   t.busy = true;
   t.error = null;
   rerenderTemplateResponses();
+  const load = startLoad('template-response', { title: 'Adding template response' });
+  load.progress(0, 'Adding "' + t.label.trim() + '" to ' + t.preview.added + ' question(s)…');
   const res = await send({ type: 'TEMPLATE_ADD_RESPONSE', payload: {
     templateId: t.templateId, labelEnum: t.label.trim(), description: t.description.trim(),
     defaultPublicComment: t.publicComment.trim(), defaultInternalComment: t.internalComment.trim(), apply: true,
   } });
   t.busy = false;
-  if (!res.ok) { t.error = res.error; return rerenderTemplateResponses(); }
+  if (!res.ok) { t.error = res.error; load.fail('Could not add the response · ' + res.error); return rerenderTemplateResponses(); }
+  load.finish('Response added to ' + res.data.stats.added + ' question(s)');
   t.done = res.data.stats;
   t.preview = null;
   await recordEvent('Added a template response type', t.label.trim() + ' → ' + (t.template?.title || ''));
@@ -2397,6 +2458,9 @@ async function loadTenantStatus() {
 
 async function loadTenantClients() {
   const t = tenantState();
+  const same = !!t.status?.sameTenant;
+  const load = startLoad('tenant-load', { title: 'Loading tenants', total: same ? 2 : 4 });
+  load.progress(0, 'Reading clients from both tenants…');
   t.loading = true;
   t.error = null;
   rerenderTenant();
@@ -2405,8 +2469,18 @@ async function loadTenantClients() {
   if (res.ok) t.clients = res.data;
   else t.error = res.error;
   rerenderTenant();
-  if (res.ok) send({ type: 'TENANT_ACCOUNTS' }).then((r) => { if (r.ok) { t.names = r.data; rerenderTenant(); } });
-  if (res.ok && !t.status?.sameTenant) { loadTenantTemplates(); await loadTenantUserMatch(); }
+  if (!res.ok) { load.fail('Could not read the clients · ' + res.error); return; }
+  const n = (res.data?.source || []).length;
+  let done = 1;
+  const step = (label) => () => load.progress(++done, label);
+  load.progress(1, n + ' clients found · reading account setup…');
+  const parts = [send({ type: 'TENANT_ACCOUNTS' }).then((r) => { if (r.ok) { t.names = r.data; rerenderTenant(); } }).then(step('Account setup read'))];
+  if (!same) {
+    parts.push(loadTenantTemplates().then(step('Assessment templates read')));
+    parts.push(loadTenantUserMatch().then(step('Owners matched')));
+  }
+  await Promise.all(parts.map((p) => p.catch(() => {})));
+  load.finish(n + ' clients loaded from both tenants');
 }
 
 async function loadTenantUserMatch() {
@@ -3068,9 +3142,15 @@ async function loadCmPortfolio() {
   s.loading = true;
   s.error = null;
   rerenderCm();
-  const [p, sp] = await Promise.all([send({ type: 'CM_PORTFOLIO' }), send({ type: 'LIST_SP_CLIENTS' })]);
+  const load = startLoad('cm-load', { title: 'Loading ControlMap clients', total: 2 });
+  load.progress(0, 'Reading ControlMap clients and ScalePad CS clients…');
+  let loaded = 0;
+  const tick = (label) => (r) => { load.progress(++loaded, label); return r; };
+  const [p, sp] = await Promise.all([send({ type: 'CM_PORTFOLIO' }).then(tick('ControlMap clients read')), send({ type: 'LIST_SP_CLIENTS' }).then(tick('ScalePad CS clients read'))]);
   s.loading = false;
-  if (!p.ok) s.error = p.error || 'Could not load ControlMap clients.';
+  if (!p.ok) { s.error = p.error || 'Could not load ControlMap clients.'; load.fail('Could not load ControlMap clients · ' + s.error); }
+  else load.finish(p.data.length + ' ControlMap clients loaded');
+  if (!p.ok) { /* error shown above */ }
   else {
     s.portfolio = p.data.sort((a, b) => b.severe - a.severe || b.high - a.high || a.name.localeCompare(b.name));
     s.spClients = sp.ok ? sp.data : [];
@@ -3225,8 +3305,11 @@ async function runCmSync(dryRun) {
   const list = s.tab === 'risks' ? s.items.risks : s.items.actionItems;
   if (!startJob('controlmap-sync', {
     title: dryRun ? 'Workstream sync preview' : 'Workstream sync',
-    read: () => ({ running: !!s.running, done: s.running ? 0 : 1, total: 1,
-      status: s.running ? client.name + ' → ' + target.name : 'Finished · ' + client.name }),
+    read: () => {
+      const pr = jobProgress('controlmap-sync');
+      return { running: !!s.running, done: s.running ? (pr?.done || 0) : 1, total: s.running ? (pr?.total || 1) : 1,
+        status: s.running ? client.name + ' → ' + target.name + (pr?.text ? ' · ' + pr.text : '') : 'Finished · ' + client.name };
+    },
     openDetails: () => openUtilityById('controlmap-sync'),
     isOpen: () => state.view === 'utility' && state.utilityId === 'controlmap-sync',
   })) return;
@@ -3352,8 +3435,13 @@ async function runTemplateCleanup() {
   const items = t.items.filter((i) => t.selected.has(tplKey(i)));
   t.running = true;
   mountTemplateBar();
+  const load = startLoad('template-cleanup', { title: 'Template clean up' });
+  load.progress(0, 'Deleting ' + items.length + ' item' + (items.length === 1 ? '' : 's') + '…');
   const res = await send({ type: 'CLEANUP_DELETE_ACCOUNT_ITEMS', items });
   t.running = false;
+  if (!res.ok) load.fail('Clean up failed · ' + res.error);
+  else if (res.data.some((r) => !r.ok)) load.warn(res.data.filter((r) => r.ok).length + ' of ' + items.length + ' deleted · some were refused');
+  else load.finish(items.length + ' item' + (items.length === 1 ? '' : 's') + ' deleted');
   t.results = res.ok ? res.data : items.map((i) => ({ ...i, ok: false, detail: res.error }));
   t.stage = 'done';
   for (const r of t.results) setItemIssues('cleanup', r.label + ': ' + r.name, r.ok ? [] : [{ severity: 'error', detail: 'Not deleted: ' + r.detail }]);
@@ -3403,10 +3491,13 @@ async function loadCleanupClients() {
   c.loading = true;
   c.error = null;
   rerenderCleanup();
+  const load = startLoad('cleanup-load', { title: 'Loading ScalePad CS clients' });
+  load.progress(0, 'Reading clients from ScalePad CS…');
   const res = await send({ type: 'LIST_LMX_CLIENTS' });
   c.loading = false;
   if (res.ok) c.clients = (res.data || []).map((x) => ({ id: x.id, name: x.label || x.name || x.id })).sort((a, b) => a.name.localeCompare(b.name));
   else c.error = res.error || 'Could not load clients.';
+  if (res.ok) load.finish((res.data || []).length + ' clients loaded'); else load.fail('Could not load clients · ' + c.error);
   rerenderCleanup();
 }
 
@@ -3529,7 +3620,6 @@ function renderCleanupRun() {
     h('div', { class: 'review-toolbar', style: 'margin-top:0' },
       h('h2', { text: run.running ? (run.paused ? 'Paused' : 'Deleting…') : 'Clean up finished' }),
       h('span', { class: 'muted small', text: totals.deleted + ' deleted · ' + totals.failed + ' failed' })),
-    h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, h('span', { style: 'width:' + pct + '%' })),
     run.running ? h('p', { class: 'muted small', 'aria-live': 'polite', text: run.paused ? 'Paused after the current record type.' : run.phase }) : '',
     h('div', { class: 'run-list' }, ...run.items.map((i) => h('div', { class: 'run-item' },
       h('span', { class: 'review-main' }, h('strong', { text: i.name }),
@@ -4471,8 +4561,11 @@ async function loadPropelList() {
   state.propel.loading = true;
   state.propel.error = null;
   if (state.view === 'source') renderPropel(source);
+  const load = startLoad('propel-load', { title: 'Reading ' + eng().name, total: 2 });
+  load.progress(0, 'Reading the list…');
   const [list] = await Promise.all([runInPropel({ mode: 'list' }), loadPropelExisting()]);
   if (!list.ok) {
+    load.fail('Could not read ' + eng().name + ' · ' + list.error);
     state.propel.loading = false;
     state.propel.error = list.error;
     if (state.view === 'source' && state.sourceId === eng().id) renderPropel(source);
@@ -4481,7 +4574,9 @@ async function loadPropelList() {
   state.propel.list = list.questionnaires;
   // Pre-load details for the primary group so counts and weights show straight away.
   const primary = list.questionnaires.filter((q) => q.category === eng().primaryCategory).map((q) => q.id);
+  load.progress(1, list.questionnaires.length + ' items found · reading details…');
   await loadPropelDetails(primary);
+  load.finish(list.questionnaires.length + ' items loaded from ' + eng().name);
   state.propel.loading = false;
   if (state.view === 'source' && state.sourceId === eng().id) renderPropel(source);
 }
@@ -4764,6 +4859,8 @@ async function scanRoadmaps() {
   const ids = relevantCompanies().map((co) => co.id);
   f.roadmap = saved;
   c.scanning = { done: 0, total: ids.length };
+  const load = startLoad('roadmap-scan', { title: 'Counting roadmap items', total: ids.length || 1 });
+  load.progress(0, 'Counting roadmap items · 0 of ' + ids.length + ' clients');
   renderPropel(sourceById(eng().id));
   try {
     for (let i = 0; i < ids.length; i += 30) {
@@ -4772,11 +4869,14 @@ async function scanRoadmaps() {
       if (!res.ok) throw new Error(res.error);
       Object.assign(c.roadmapCounts, res.counts);
       c.scanning.done = Math.min(ids.length, i + batch.length);
+      load.progress(c.scanning.done, 'Counting roadmap items · ' + c.scanning.done + ' of ' + ids.length + ' clients');
       renderPropel(sourceById(eng().id));
     }
     c.roadmapScannedAt = new Date().toISOString();
     await chrome.storage.local.set({ [engKey(ROADMAP_COUNT_KEY)]: { counts: c.roadmapCounts, at: c.roadmapScannedAt } });
+    load.finish('Roadmap items counted for ' + ids.length + ' clients');
   } catch (e) {
+    load.fail('Roadmap scan stopped · ' + e.message);
     showToast('Roadmap scan stopped: ' + e.message);
   } finally {
     c.scanning = null;
@@ -5098,7 +5198,6 @@ function renderRunPanel() {
     summary,
     run.running ? h('div', {},
       h('div', { class: 'review-toolbar', style: 'margin-top:0' }, h('h2', { text: run.paused ? 'Paused' : 'Migrating…' }), h('span', { class: 'muted small', text: run.done + ' of ' + run.items.length + ' clients' })),
-      h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, h('span', { style: 'width:' + pct + '%' })),
       h('p', { class: 'muted small', 'aria-live': 'polite', text: run.paused ? 'Paused after the current item.' : run.phase })) : '',
     h('div', { class: 'run-list' }, ...run.items.map(renderOutcomeCard)));
 }
@@ -5576,7 +5675,9 @@ async function createInitiativeTemplates() {
   pt.creating = true;
   pt.error = null;
   let created = 0;
-  for (const t of items) {
+  const load = startLoad('propel-create-initiatives', { title: 'Creating initiative templates', total: items.length });
+  for (const [ti, t] of items.entries()) {
+    load.progress(ti, 'Creating "' + t.name + '" · ' + (ti + 1) + ' of ' + items.length);
     pt.results[t.id] = { status: 'creating' };
     renderPropel(source);
     const response = await send({ type: 'CREATE_INITIATIVE_TEMPLATE', template: t });
@@ -5594,6 +5695,7 @@ async function createInitiativeTemplates() {
     await saveIssues();
   }
   pt.creating = false;
+  if (created === items.length) load.finish(created + ' initiative template' + (created === 1 ? '' : 's') + ' created'); else load.warn(created + ' of ' + items.length + ' created · open the list to see what needs attention');
   renderPropel(source);
   if (created) await recordEvent('Created initiative templates', created + ' from Propel project templates');
   showToast(created + ' of ' + items.length + ' initiative template' + (items.length === 1 ? '' : 's') + ' created in ScalePad CS.');
@@ -5702,8 +5804,10 @@ async function createPropelTemplates() {
     return;
   }
   let created = 0;
-  for (const id of ids) {
+  const load = startLoad('propel-create-templates', { title: 'Creating assessment templates', total: ids.length });
+  for (const [ti, id] of ids.entries()) {
     const detail = p.details[id];
+    load.progress(ti, 'Creating "' + detail.name + '" · ' + (ti + 1) + ' of ' + ids.length);
     p.results[id] = { status: 'creating' };
     renderPropel(source);
     const response = await send({ type: 'CREATE_PROPEL_TEMPLATE', questionnaire: detail, source: eng().id });
@@ -5728,6 +5832,7 @@ async function createPropelTemplates() {
     renderPropel(source);
   }
   p.creating = false;
+  if (created === ids.length) load.finish(created + ' template' + (created === 1 ? '' : 's') + ' created'); else load.warn(created + ' of ' + ids.length + ' created · open the list to see what needs attention');
   renderPropel(source);
   showToast(created + ' of ' + ids.length + ' template' + (ids.length === 1 ? '' : 's') + ' created in ScalePad CS.');
 }
@@ -5776,6 +5881,10 @@ $('refreshContextBtn').addEventListener('click', () => refreshContext());
 
 chrome.runtime.onMessage.addListener((message) => {
   if (!message) return;
+  if (message.type === 'JOB_PROGRESS' && message.jobId) {
+    shell.progress[message.jobId] = { text: message.text || '', done: message.done || 0, total: message.total || 1 };
+    renderJobStrip();
+  }
   if (message.type === 'TENANT_PROGRESS' && state.tenant?.run?.running) {
     state.tenant.run.subphase = message.phase;
     if (state.tenant.screen === 'results') rerenderTenant();

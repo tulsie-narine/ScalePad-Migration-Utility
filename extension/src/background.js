@@ -1289,7 +1289,7 @@ async function cmtApplyPatch(url, patch, label, out) {
  * Nothing is written when dryRun is set; the counts come back the same either way, which is
  * what makes the preview worth trusting.
  */
-async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, onPhase } = {}) {
+async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, onPhase, onProgress } = {}) {
   const want = new Set(objects);
   const pairKey = source.id + '->' + dest.id;
   const srcBase = cmtBase(source.id);
@@ -1299,7 +1299,15 @@ async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, on
     out.counts[type] = out.counts[type] || { created: 0, updated: 0, skipped: 0, failed: 0 };
     out.counts[type][key]++;
   };
-  const phase = (text) => { if (onPhase) onPhase(text); };
+  const order = ['controls', 'policies', 'procedures', 'governance', 'assessmentAnswers'].filter((type) => want.has(type));
+  const TYPE_LABEL = { controls: 'Controls', policies: 'Policies', procedures: 'Procedures', governance: 'Governance documents', assessmentAnswers: 'Assessment answers' };
+  const phase = (text, type) => {
+    if (onPhase) onPhase(text);
+    if (onProgress && type) onProgress(text.charAt(0).toUpperCase() + text.slice(1), order.indexOf(type), order.length);
+  };
+  const tick = (type, index, count) => {
+    if (onProgress) onProgress(TYPE_LABEL[type] + ' ' + (index + 1) + ' of ' + count + (dryRun ? ' (preview)' : ''), order.indexOf(type) + index / Math.max(count, 1), order.length);
+  };
   const fail = (type, label, error) => { bump(type, 'failed'); out.errors.push(label + ': ' + (error?.message || error)); };
 
   // Control sets and families cannot be created, so a control naming one the destination lacks
@@ -1312,9 +1320,10 @@ async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, on
   }
 
   if (want.has('controls')) {
-    phase('reading controls…');
+    phase('reading controls…', 'controls');
     const rows = await cmtSearch('source', srcBase + '/controls/search', { pick: (r) => r?.controls });
-    for (const row of rows) {
+    for (const [ri, row] of rows.entries()) {
+      tick('controls', ri, rows.length);
       const label = 'Control ' + (row.code || row.name);
       const setName = row.control_set?.name;
       const familyName = row.control_family?.name;
@@ -1345,9 +1354,10 @@ async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, on
   for (const type of ['policies', 'procedures', 'governance']) {
     if (!want.has(type)) continue;
     const cfg = CMT_DOC_TYPES[type];
-    phase('reading ' + type + '…');
+    phase('reading ' + type + '…', type);
     const rows = await cmtSearch('source', srcBase + '/' + cfg.path + '/search', { pick: cfg.pick }).catch((e) => { out.errors.push(cfg.label + ' list: ' + e.message); return []; });
-    for (const row of rows) {
+    for (const [ri, row] of rows.entries()) {
+      tick(type, ri, rows.length);
       const label = cfg.label + ' ' + (row.code || row.title);
       try {
         // Section bodies and the procedure/governance description only come from the detail read.
@@ -1378,9 +1388,10 @@ async function cmtMigrateClient({ source, dest, objects = [], dryRun = false, on
   }
 
   if (want.has('assessmentAnswers')) {
-    phase('reading assessment answers…');
+    phase('reading assessment answers…', 'assessmentAnswers');
     const rows = await cmtSearch('source', srcBase + '/assessments/common/questions', { pick: (r) => r?.questions }).catch((e) => { out.errors.push('Assessment questions: ' + e.message); return []; });
-    for (const row of rows) {
+    for (const [ri, row] of rows.entries()) {
+      tick('assessmentAnswers', ri, rows.length);
       const answer = row.answer || row.selected_answer || null;
       const code = row.code || row.question_code;
       if (!answer || !code) { bump('assessmentAnswers', 'skipped'); continue; }
@@ -1512,7 +1523,8 @@ async function cmSync({ cmClientId, lmClient, sourceType, items, horizonMonths =
   const existing = await lmClientInitiatives(lmClient.id).catch(() => []);
   const byCode = new Map(existing.map((i) => [String(i.name || '').split(' · ')[0], i]));
   const summary = { created: 0, updated: 0, unchanged: 0, skipped: 0, errors: [] };
-  for (const item of items) {
+  for (const [ii, item] of items.entries()) {
+    emitProgress('controlmap-sync', 'Item ' + (ii + 1) + ' of ' + items.length, ii, items.length);
     if (String(item.status || '').toLowerCase() === 'not applicable') { summary.skipped++; continue; }
     const spec = cmSpec(item, sourceType, horizonMonths);
     const key = cmClientId + '|' + sourceType + '|' + item.id;
@@ -1604,6 +1616,15 @@ async function tenantSetSourceKey(apiKey, probe = 'lifecycle-manager') {
   await chrome.storage.session.set({ [TENANT_SOURCE_KEY]: key });
   const dest = (await getConfig()).apiKey;
   return { sameTenant: key === dest };
+}
+
+/** Tell an open side panel how far a job has got, so its shared progress bar can move (no-op when none listens). */
+const progressSentAt = {};
+function emitProgress(jobId, text, done, total, force) {
+  const now = Date.now();
+  if (!force && now - (progressSentAt[jobId] || 0) < 150) return;
+  progressSentAt[jobId] = now;
+  try { chrome.runtime.sendMessage({ type: 'JOB_PROGRESS', jobId, text, done, total }, () => void chrome.runtime.lastError); } catch (_e) { /* panel closed */ }
 }
 
 /** Tell an open side panel what the tenant migration is doing right now (no-op when none listens). */
@@ -3061,7 +3082,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         case 'CMT_PREFLIGHT':
           return sendResponse({ ok: true, data: await cmtPreflight(message.payload) });
         case 'CMT_MIGRATE_CLIENT':
-          return sendResponse({ ok: true, data: await cmtMigrateClient(message.payload) });
+          return sendResponse({ ok: true, data: await cmtMigrateClient({ ...message.payload, onProgress: (text, done, total) => emitProgress('controlmap-tenant', text, done, total) }) });
         case 'CM_PORTFOLIO':
           return sendResponse({ ok: true, data: await cmPortfolio() });
         case 'CM_CLIENT_ITEMS':

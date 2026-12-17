@@ -110,21 +110,28 @@ async function lcirLoadSetup() {
   s.error = null;
   rerenderLcir();
   await lcirFindTabs();
-  const [lci, sp] = await Promise.all([lcirReadLci({ mode: 'setup' }), lcirReadSp(LCIR().spAccountReqs())]);
+  const load = startLoad('lci-load', { title: 'Loading Lifecycle Insights clients', total: 2 });
+  load.progress(0, 'Reading Lifecycle Insights and ScalePad CS…');
+  let loaded = 0;
+  const tick = (label) => (r) => { load.progress(++loaded, label); return r; };
+  const [lci, sp] = await Promise.all([lcirReadLci({ mode: 'setup' }).then(tick('Lifecycle Insights read')), lcirReadSp(LCIR().spAccountReqs()).then(tick('ScalePad CS read'))]);
   s.loading = false;
   s.accessError = !lci.ok && !!lci.access;
   const diag = (eventType, severity, message, metadata) => window.ScalePadDiagnostics?.record({ eventType, severity, stepName: 'Load Lifecycle Insights clients', message, metadata: { lciTabFound: !!s.tabs.lci, scalePadReadVia: isConnected() ? 'api_key' : 'lm_tab', ...metadata } });
   if (!lci.ok) {
     s.error = lci.error;
     s.lastLoadError = { source: 'Lifecycle Insights', message: lci.error, accessBlocked: !!lci.access, sessionExpired: !!lci.auth, at: new Date().toISOString() };
+    load.fail('Lifecycle Insights client list failed · ' + lci.error);
     diag('load_clients_failed', 'error', 'Lifecycle Insights client list failed: ' + lci.error, { failedSide: 'lifecycle_insights', accessBlocked: !!lci.access, sessionExpired: !!lci.auth });
   } else if (!sp.ok) {
     s.error = sp.error;
     s.lastLoadError = { source: 'ScalePad CS', message: sp.error, sessionExpired: !!sp.auth, at: new Date().toISOString() };
+    load.fail('ScalePad CS read failed · ' + sp.error);
     diag('load_clients_failed', 'error', 'ScalePad CS read failed: ' + sp.error, { failedSide: 'scalepad_cs', sessionExpired: !!sp.auth });
   } else {
     s.lastLoadError = null;
     const count = (lci.mappings || []).length;
+    if (!count) load.warn('No clients are linked in Lifecycle Insights yet'); else load.finish(count + ' clients loaded');
     if (!count) diag('load_clients_empty', 'warning', 'Lifecycle Insights returned 0 connected clients. Clients must be linked to ScalePad CS in LCI\u2019s own Migrate Data to Lifecycle Manager tool first.', { mappedClients: 0, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
     else diag('load_clients_ok', 'info', count + ' mapped clients loaded.', { mappedClients: count, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
     s.setup = { ...lci, sp: { ...sp.data, errors: sp.errors } };
@@ -420,7 +427,6 @@ function renderLcirProgress() {
   const pct = r.total ? Math.round((r.done / r.total) * 100) : 0;
   return h('section', { class: 'run-panel' },
     h('div', { class: 'review-toolbar', style: 'margin-top:0' }, h('h2', { text: r.paused ? 'Paused' : 'Comparing…' }), h('span', { class: 'muted small', text: r.done + ' of ' + r.total + ' clients' })),
-    h('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, h('span', { style: 'width:' + pct + '%' })),
     h('p', { class: 'muted small', 'aria-live': 'polite', text: r.paused ? 'Paused after the clients being read now.' : r.current ? 'Reading ' + r.current + '…' : '' }));
 }
 

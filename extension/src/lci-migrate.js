@@ -25,8 +25,11 @@ function lcimState() {
 async function lcimLoadClients() {
   const m = lcimState();
   m.loadingClients = true; m.error = null; rerenderLcir();
+  const load = startLoad('lcim-load', { title: 'Loading ScalePad CS clients' });
+  load.progress(0, 'Reading clients from ScalePad CS…');
   const res = await send({ type: 'LIST_LMX_CLIENTS' });
   m.loadingClients = false;
+  if (res.ok) load.finish((res.data || []).length + ' clients loaded'); else load.fail('Could not load ScalePad CS clients · ' + (res.error || 'Unknown error'));
   if (res.ok) m.clients = (res.data || []).map((x) => ({ id: x.id, name: x.label || x.name || x.id })).sort((a, b) => a.name.localeCompare(b.name));
   else m.error = res.error || 'Could not load ScalePad CS clients.';
   if (!m.loadedPairs) {
