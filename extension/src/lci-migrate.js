@@ -18,7 +18,7 @@ function lcimState() {
   if (!s.mig) {
     s.mig = { clients: null, loadingClients: false, pairs: {}, selected: new Set(), types: new Set(LCIM_TYPES.map((t) => t.id)),
       reportMatch: 'lackovic', run: null, results: {}, search: '', error: null, loadedPairs: false,
-      clientFilter: 'all', limit: 40, destPick: null, destSearch: '', destLimit: 60, pendingSelect: null };
+      clientFilter: 'all', limit: 40, screen: null, destSearch: '', destLimit: 60, pendingSelect: null };
   }
   return s.mig;
 }
@@ -143,6 +143,12 @@ async function lcimForget(lciId) {
 
 // ----- Recommendation templates → initiative templates (account-wide) -----
 
+/** Recommendation templates ticked and still creatable. */
+function lcimRtPicked() {
+  const rt = lcimRt();
+  return (rt.list || []).filter((t) => rt.selected.has(t.tenant_project_template_id) && lcimRtSelectable(t)).length;
+}
+
 function lcimRt() {
   const m = lcimState();
   if (!m.rt) m.rt = { list: null, loading: false, error: null, existing: new Map(), selected: new Set(), results: {}, creating: false };
@@ -193,15 +199,15 @@ function renderLcimRecTemplates() {
   const rt = lcimRt();
   const intro = h('p', { class: 'muted small', text: 'Each template you pick becomes an initiative template in ScalePad CS: name, description (as the executive summary), labor and materials as one-time costs, recurring charges as recurring costs, and priority as a tag. Templates whose name already exists in ScalePad CS are skipped.' });
   if (!rt.list) {
-    return h('section', { class: 'card' },
-      h('h2', { class: 'card-title', text: 'Recommendation templates → initiative templates' }), intro,
+    return h('div', {},
+      h('div', { class: 'list-head' }, h('h2', { text: 'Recommendation templates' })), intro,
       rt.error ? h('div', { class: 'callout callout-warn', style: 'margin-bottom:10px' }, icon('alert'), h('div', { text: rt.error })) : '',
       h('button', { class: 'btn btn-secondary btn-block', type: 'button', disabled: rt.loading, onclick: lcimLoadRecTemplates },
         icon('scan'), rt.loading ? 'Reading recommendation templates…' : 'Load recommendation templates'));
   }
   const selectable = rt.list.filter(lcimRtSelectable);
   const allOn = selectable.length && selectable.every((t) => rt.selected.has(t.tenant_project_template_id));
-  const picked = rt.list.filter((t) => rt.selected.has(t.tenant_project_template_id) && lcimRtSelectable(t)).length;
+  const picked = lcimRtPicked();
   const row = (t) => {
     const id = t.tenant_project_template_id;
     const existing = lcimRtExisting(t);
@@ -224,9 +230,9 @@ function renderLcimRecTemplates() {
           r?.status === 'failed' ? h('small', { class: 'muted', text: 'Failed: ' + r.error }) : ''),
         h('span', { class: 'row-end' }, chip)));
   };
-  return h('section', { class: 'card' },
-    h('div', { class: 'review-toolbar', style: 'margin-top:0' },
-      h('h2', { class: 'card-title', text: 'Recommendation templates → initiative templates' }),
+  return h('div', {},
+    h('div', { class: 'list-head' },
+      h('h2', { text: 'Recommendation templates' }),
       h('button', { class: 'link-btn', type: 'button', disabled: rt.loading || rt.creating, onclick: () => { rt.list = null; lcimLoadRecTemplates(); } }, rt.loading ? 'Loading…' : 'Reload')),
     intro,
     rt.error ? h('div', { class: 'callout callout-warn', style: 'margin-bottom:10px' }, icon('alert'), h('div', { text: rt.error })) : '',
@@ -254,22 +260,22 @@ function renderLcimPanel() {
   }
   if (!m.clients && !m.loadingClients && !m.error) queueMicrotask(lcimLoadClients);
   if (!s.setup) {
-    out.push(h('section', { class: 'card' }, h('p', { class: 'muted', text: 'Load the Lifecycle Insights clients above to start.' })));
+    out.push(h('p', { class: 'muted', text: 'Load the Lifecycle Insights clients above to start.' }));
     return out;
   }
   const running = !!m.run?.running;
 
   if (m.run) {
-    out.push(h('section', { class: 'card' },
-      h('h2', { class: 'card-title', text: running ? 'Migrating…' : 'Last run' }),
-      h('p', { class: 'muted small', text: m.run.done + ' of ' + m.run.total + ' client(s) done' + (m.run.current ? ' · ' + m.run.current : '') }),
-      running ? h('button', { class: 'btn btn-secondary btn-sm', type: 'button', disabled: m.run.stop, onclick: () => { m.run.stop = true; rerenderLcir(); } }, m.run.stop ? 'Stopping after this client…' : 'Stop') : ''));
+    out.push(h('div', { class: 'list-head' }, h('h2', { text: running ? 'Migrating…' : 'Last run' }),
+      h('span', { text: m.run.done + ' of ' + m.run.total + ' done' })),
+      m.run.current ? h('p', { class: 'field-help', style: 'margin:0 2px 8px', text: m.run.current }) : '',
+      running ? h('button', { class: 'btn btn-secondary btn-sm', type: 'button', disabled: m.run.stop, onclick: () => { m.run.stop = true; rerenderLcir(); } }, m.run.stop ? 'Stopping after this client…' : 'Stop') : '');
   }
 
   const results = Object.entries(m.results);
   if (results.length) {
-    out.push(h('section', { class: 'card' },
-      h('h2', { class: 'card-title', text: 'Results' }),
+    out.push(h('div', { class: 'list-head' }, h('h2', { text: 'Results' }),
+      h('span', { text: results.length + ' client' + (results.length === 1 ? '' : 's') })),
       ...results.map(([lciId, r]) => {
         const mp = s.setup.mappings.find((x) => String(x.lci_tenant_company_id) === lciId);
         const counts = Object.entries(r.counts || {}).map(([t, c]) => typeof c === 'number' ? t + ': ' + c : t + ': ' + [c.created && c.created + ' created', c.updated && c.updated + ' updated', c.skipped && c.skipped + ' already there', c.failed && c.failed + ' failed'].filter(Boolean).join(', '));
@@ -282,31 +288,20 @@ function renderLcimPanel() {
           (r.warnings || []).length ? h('div', {}, h('strong', { class: 'small', text: 'Notes' }), h('ul', { class: 'small muted' }, ...r.warnings.map((t) => h('li', { text: t })))) : '',
           h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => lcimForget(lciId) }, 'Forget migrated records for this client'));
         return det;
-      })));
+      }));
   }
 
-  out.push(renderLcimRecTemplates());
-
-  // ----- What to migrate -----
-  const typeChip = (t) => {
-    const box = h('input', { type: 'checkbox', disabled: running });
-    box.checked = m.types.has(t.id);
-    box.addEventListener('change', () => { box.checked ? m.types.add(t.id) : m.types.delete(t.id); rerenderLcir(); });
-    return h('label', { class: 'toggle-chip' + (running ? ' is-disabled' : '') }, box, t.label);
-  };
-  const match = h('input', { class: 'input', type: 'text', value: m.reportMatch, disabled: running, 'aria-label': 'Report Builder template name contains' });
-  match.addEventListener('change', () => { m.reportMatch = match.value.trim() || 'lackovic'; });
-  const allTypesOn = LCIM_TYPES.every((t) => m.types.has(t.id));
-  out.push(h('section', { class: 'card' },
-    h('div', { class: 'list-head', style: 'margin-top:0' }, h('h2', { text: 'Data to migrate' }),
-      h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
-        for (const t of LCIM_TYPES) allTypesOn ? m.types.delete(t.id) : m.types.add(t.id);
-        rerenderLcir();
-      } }, allTypesOn ? 'Clear all' : 'Select all')),
-    h('div', { class: 'chip-grid' }, ...LCIM_TYPES.map(typeChip)),
-    h('p', { class: 'field-help', text: 'Copied for every client you select. Records already migrated are skipped, so a re-run only fills gaps.' }),
-    m.types.has('deliverables') ? h('div', { class: 'field-block' },
-      h('label', { class: 'field-label', text: 'Report Builder templates whose name contains' }), match) : ''));
+  // ----- What to migrate: its own screen, reached from a nav row -----
+  const rt = lcimRt();
+  out.push(h('div', { class: 'nav-list' },
+    navRow({ iconName: 'gear', title: 'Migration settings',
+      sub: m.types.size + ' of ' + LCIM_TYPES.length + ' data types',
+      subTone: m.types.size ? null : 'is-warn',
+      onClick: () => lcimGo('settings') }),
+    navRow({ iconName: 'layers', title: 'Recommendation templates',
+      sub: rt.loading ? 'Loading…' : rt.error ? 'Could not load templates' : rt.list ? lcimRtPicked() + ' of ' + rt.list.length + ' selected' : 'Create initiative templates first',
+      subTone: rt.error ? 'is-warn' : null,
+      onClick: () => { lcimGo('rectemplates'); if (!rt.list && !rt.loading) lcimLoadRecTemplates(); } })));
 
   // ----- Clients -----
   const norm = window.Propel.normName;
@@ -322,9 +317,13 @@ function renderLcimPanel() {
   const allShownOn = selectable.length && selectable.every((x) => m.selected.has(String(x.lci_tenant_company_id)));
   const ready = lcimReady().length;
 
-  out.push(h('section', { class: 'card' },
-    renderLcirClientSource(),
-    h('div', { class: 'list-head', style: 'margin-top:0' }, h('h2', { text: 'Clients' }),
+  setActionBar(running ? null : {
+    info: m.selected.size + ' selected',
+    actions: [{ label: 'Migrate ' + ready + ' client' + (ready === 1 ? '' : 's'), disabled: !ready || !m.types.size,
+      title: !m.types.size ? 'Choose what to migrate in Migration settings' : ready ? '' : 'Select at least one client with a destination', onClick: lcimStart }],
+  });
+  out.push(renderLcirClientSource(),
+    h('div', { class: 'list-head' }, h('h2', { text: 'Clients' }),
       h('span', {}, m.selected.size + ' selected', selectable.length ? ' · ' : '',
         selectable.length ? h('button', { class: 'link-btn', type: 'button', disabled: running, title: 'Selects clients that have a destination' + (q || filter !== 'all' ? ', in this list' : ''), onclick: () => {
           for (const x of selectable) {
@@ -362,11 +361,7 @@ function renderLcimPanel() {
         : filter === 'unmatched' ? 'Every client has a destination.'
         : 'Lifecycle Insights has no clients to migrate.' }) : '',
       rows.length > limit ? h('button', { class: 'list-more', type: 'button', onclick: () => { m.limit = limit + 40; rerenderLcir(); } }, 'Show more (' + (rows.length - limit) + ' left)') : ''),
-    h('div', { class: 'picker-actions', style: 'margin-top:10px' },
-      h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: running || !ready || !m.types.size, onclick: lcimStart,
-        title: ready ? '' : 'Select at least one client with a destination' },
-        icon('swap'), running ? 'Migrating…' : 'Migrate ' + ready + ' client' + (ready === 1 ? '' : 's'))),
-    h('p', { class: 'muted small', text: 'Re-running skips anything already migrated (tracked in this browser and included in Settings › Backup). After wiping a client in ScalePad CS, use “Forget migrated records” before migrating it again.' })));
+    h('p', { class: 'field-help', style: 'margin:10px 2px 0', text: 'Re-running skips anything already migrated (tracked in this browser and included in Settings › Backup). After wiping a client in ScalePad CS, use “Forget migrated records” before migrating it again.' }));
   return out;
 }
 
@@ -403,22 +398,61 @@ function renderLcimClientRow(mapping) {
       icon('chevron')));
 }
 
-/** Open the destination picker for one LCI client. */
-function lcimGoDest(lciId) {
+/** Open one of the migrate drill-downs: 'settings', or 'dest:<lci client id>'. */
+function lcimGo(screen) {
   const m = lcimState();
-  m.destPick = lciId;
+  m.screen = screen;
   m.destSearch = '';
   m.destLimit = 60;
   rerenderLcir();
   $('main').scrollTop = 0;
 }
+const lcimGoDest = (lciId) => lcimGo('dest:' + lciId);
 
+/** Back to the client list, dropping anything the drill-down was holding. */
 function lcimCloseDest() {
   const m = lcimState();
-  m.destPick = null;
+  m.screen = null;
   m.pendingSelect = null;
   m.destSearch = '';
   rerenderLcir();
+  $('main').scrollTop = 0;
+}
+
+/** Recommendation templates, as a screen rather than a block above the client list. */
+function renderLcimRecTemplatesScreen() {
+  setActionBar({ info: lcimRtPicked() + ' selected', actions: [{ label: 'Done', onClick: lcimCloseDest }] });
+  return [renderLcimRecTemplates()];
+}
+
+/** What to copy, and the Report Builder name filter: its own screen, as in the tenant migration. */
+function renderLcimSettings() {
+  const m = lcimState();
+  const running = !!m.run?.running;
+  const typeChip = (x) => {
+    const box = h('input', { type: 'checkbox', disabled: running });
+    box.checked = m.types.has(x.id);
+    box.addEventListener('change', () => { box.checked ? m.types.add(x.id) : m.types.delete(x.id); rerenderLcir(); });
+    return h('label', { class: 'toggle-chip' + (running ? ' is-disabled' : '') }, box, x.label);
+  };
+  const match = h('input', { class: 'input', type: 'text', value: m.reportMatch, disabled: running, 'aria-label': 'Report Builder template name contains' });
+  match.addEventListener('change', () => { m.reportMatch = match.value.trim() || 'lackovic'; rerenderLcir(); });
+  const allOn = LCIM_TYPES.every((x) => m.types.has(x.id));
+  setActionBar({ info: m.types.size + ' selected', actions: [{ label: 'Done', onClick: lcimCloseDest }] });
+  return [
+    h('p', { class: 'screen-sub', text: 'What is copied for every client you select. Records already migrated are skipped, so a re-run only fills gaps.' }),
+    h('section', { class: 'settings-group' },
+      h('div', { class: 'list-head', style: 'margin-top:0' }, h('h2', { text: 'Client data' }),
+        h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
+          for (const x of LCIM_TYPES) allOn ? m.types.delete(x.id) : m.types.add(x.id);
+          rerenderLcir();
+        } }, allOn ? 'Clear all' : 'Select all')),
+      h('div', { class: 'chip-grid' }, ...LCIM_TYPES.map(typeChip))),
+    m.types.has('deliverables') ? h('section', { class: 'settings-group' },
+      h('h2', { text: 'Report Builder' }),
+      h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Templates whose name contains' }), match),
+      h('p', { class: 'field-help', text: 'Each matching template becomes a deliverable, built from the template\u2019s own sections.' })) : '',
+  ];
 }
 
 /**

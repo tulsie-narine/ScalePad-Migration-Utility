@@ -556,6 +556,34 @@ Every long operation reports to the one bar under the header, so every app looks
 
 New screens should use these rather than their own `loading` text or inline progress bar.
 
+### Screen style: the ScalePad CS tenant migration is the reference
+
+Every app in the panel should read as the same app. The tenant migration (`renderTenantMigration` in `sidepanel.js`) is the reference implementation; copy its vocabulary rather than inventing one.
+
+**A main screen is flat.** Sections sit on the page background, each introduced by a `.list-head`. Do not wrap a list, a picker or a settings block in `.card` — `.card` is for a standalone form, such as pasting an API key, and nothing else. A screen built from stacked cards is the single thing that made the Lifecycle Insights app look unlike the rest.
+
+| Need | Use | Not |
+| --- | --- | --- |
+| Section heading, with a count or link on the right | `.list-head` holding `<h2>` + `<span>`/`.link-btn` | `.card-title` |
+| Rows that belong together | `.nav-list` or `.pick-list` (one surface, hairline dividers) | a `.card` per row, or a scrolling inner box |
+| Row that opens a sub-screen | `navRow({ iconName, title, sub, subTone, onClick })` | a button with ad-hoc markup |
+| Row you tick, with a destination | `.pick-row` > `.pick-check` + `.pick-main` | a row with an inline `<select>` |
+| Source → destination in one row | `<strong class="pair">` + `.pair-arrow` | `name → name` in one text node |
+| Filter across a list | `.seg.seg-3.seg-accent`, each button ending in `<b>count</b>` | bespoke chips |
+| On/off set, such as data types | `.chip-grid` + `.toggle-chip` | `.type-grid`, `.chip-toggle` |
+| Grouped block inside a sub-screen | `.settings-group` (its own 15px `<h2>`) | `.card` |
+| Explanatory line under a control | `.field-help` | `.muted small` |
+| Line under a screen title | `.screen-sub` | a paragraph in a card |
+| The screen's primary action | `setActionBar({ info, actions })` | an inline `.btn-block` at the end of the page |
+| Sub-screen header | `.back-link` + `h1.screen-title` | `.back-btn` + `.detail-head` |
+
+**Long lists page, they do not scroll inside a box.** Render 40 rows, then a `.list-more` button; filter with `searchBox(value, placeholder, onInput, key)`.
+
+**A nav row's `sub` is one line** and is clipped with an ellipsis. Keep it to a few words — put the detail on the screen it opens.
+
+**Matching, wherever one record is paired with another**, follows the tenant migration exactly: an explicit choice wins; otherwise one unique name match, using `window.Propel.normName`; a name matching two candidates is left unmatched rather than guessed; and the sub-line says which it was ("Set by you" / "Matched by name" / "Not migrated" / "Choose destination"). Bulk actions over whatever the filter shows go in a second `.list-head` reading "Set desired action for the N … shown:".
+
+
 ```text
 extension/
 ├── manifest.json               Chrome extension manifest (MV3)

@@ -329,12 +329,16 @@ function renderLciReport(source) {
 
   // Choosing a destination takes over the panel: at this width a list of clients, each with its own
   // dropdown of every destination, is unusable.
-  if (s.mig?.destPick) {
-    const pick = renderLcimDestPick(s.mig.destPick);
+  const screen = s.mig?.screen;
+  if (screen) {
+    const titles = { settings: 'Migration settings', rectemplates: 'Recommendation templates' };
+    const body = screen === 'settings' ? renderLcimSettings()
+      : screen === 'rectemplates' ? renderLcimRecTemplatesScreen()
+      : renderLcimDestPick(screen.slice(5));
     $('sourceDetail').replaceChildren(
-      h('button', { class: 'back-btn', type: 'button', onclick: lcimCloseDest }, icon('back'), 'Clients'),
-      h('div', { class: 'detail-head' }, h('div', { class: 'title' }, h('h1', { text: 'Destination' }))),
-      ...pick);
+      h('button', { class: 'back-link', type: 'button', onclick: lcimCloseDest }, icon('back'), screen.startsWith('dest:') ? 'Clients' : 'Migrate'),
+      h('h1', { class: 'screen-title', text: titles[screen] || 'Destination' }),
+      ...body);
     return;
   }
 
@@ -350,30 +354,33 @@ function renderLciReport(source) {
     : h('div', { class: 'callout callout-info', style: 'margin:0 0 12px' }, icon('eye'),
       h('div', {}, h('strong', { text: 'Report only. ' }), 'Nothing is written to Lifecycle Insights or ScalePad CS. Switch to Migrate to copy the data across.')));
 
-  // Connect
+  // Connect: a Connections heading over a nav-list, like every other app's screen.
   const spLine = isConnected()
-    ? lcirStatusLine(true, 'ScalePad CS', 'Read with your API key from Settings.')
-    : lcirStatusLine(!!s.tabs.lm, 'ScalePad CS', s.tabs.lm ? 'Read through your signed-in lm.scalepad.com tab.' : 'Open lm.scalepad.com and sign in, or add an API key in Settings.',
+    ? lcirStatusLine(true, 'ScalePad CS', 'Using the API key in Settings')
+    : lcirStatusLine(!!s.tabs.lm, 'ScalePad CS', s.tabs.lm ? 'Using your lm.scalepad.com tab' : 'Sign in to lm.scalepad.com, or add a key',
       s.tabs.lm ? null : h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => lcirOpen('https://lm.scalepad.com/clients') }, icon('external'), 'Open'));
-  body.push(h('section', { class: 'card' },
-    h('h2', { class: 'card-title', text: 'Connect' }),
-    !granted ? h('div', { style: 'margin-bottom:10px' },
-      h('p', { class: 'muted', text: 'Chrome will ask before the utility can read app.lifecycleinsights.io and lm.scalepad.com.' }),
-      h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: () => requestAccess(source) }, icon('lock'), 'Allow Page Access')) : '',
-    lcirStatusLine(!!s.tabs.lci, 'Lifecycle Insights', s.tabs.lci ? 'Signed-in tab found.' : 'Open Lifecycle Insights and sign in.',
+  body.push(h('div', { class: 'list-head' }, h('h2', { text: 'Connections' }),
+    h('button', { class: 'link-btn', type: 'button', onclick: async () => { await lcirFindTabs(); rerenderLcir(); } }, 'Check tabs again')));
+  body.push(h('div', { class: 'nav-list' },
+    lcirStatusLine(!!s.tabs.lci, 'Lifecycle Insights', s.tabs.lci ? 'Signed-in tab found' : 'Open it and sign in',
       s.tabs.lci ? null : h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => lcirOpen(source.startUrl) }, icon('external'), 'Open')),
-    spLine,
-    h('div', { class: 'picker-actions', style: 'margin-top:10px' },
-      h('button', { class: 'btn ' + (s.setup ? 'btn-secondary' : 'btn-primary') + ' btn-sm', type: 'button', disabled: !granted || s.loading || s.run?.running, onclick: lcirLoadSetup },
-        icon('refresh'), s.loading ? 'Loading…' : s.setup ? 'Reload clients' : 'Load clients'),
-      h('button', { class: 'link-btn', type: 'button', onclick: async () => { await lcirFindTabs(); rerenderLcir(); } }, 'Check tabs again')),
-    s.error ? h('div', { class: 'callout callout-warn', style: 'margin-top:10px' }, icon('alert'), h('div', { text: s.error })) : '',
-    s.error && s.accessError ? h('button', { class: 'btn btn-primary btn-sm', type: 'button', style: 'margin-top:8px', onclick: async () => {
+    spLine));
+  if (!granted) {
+    body.push(h('p', { class: 'field-help', style: 'margin:8px 2px 0', text: 'Chrome will ask before the utility can read app.lifecycleinsights.io and lm.scalepad.com.' }));
+    body.push(h('button', { class: 'btn btn-primary btn-block', type: 'button', style: 'margin-top:10px', onclick: () => requestAccess(source) }, icon('lock'), 'Allow Page Access'));
+  }
+  body.push(h('div', { class: 'picker-actions', style: 'margin-top:10px' },
+    h('button', { class: 'btn ' + (s.setup ? 'btn-secondary' : 'btn-primary') + ' btn-sm', type: 'button', disabled: !granted || s.loading || s.run?.running, onclick: lcirLoadSetup },
+      icon('refresh'), s.loading ? 'Loading…' : s.setup ? 'Reload clients' : 'Load clients')));
+  if (s.error) body.push(h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: s.error })));
+  if (s.error && s.accessError) {
+    body.push(h('button', { class: 'btn btn-primary btn-sm', type: 'button', style: 'margin-top:8px', onclick: async () => {
       // Ask again even when the browser reports the permission as held: re-granting fixes a withheld site access.
       const ok = await new Promise((r) => chrome.permissions.request({ origins: source.origins }, (g) => r(!chrome.runtime.lastError && !!g)));
       if (ok) { state.access[source.id] = true; s.error = null; s.accessError = false; await lcirLoadSetup(); }
       else showToast('Page access was not granted.');
-    } }, icon('lock'), 'Allow page access again') : ''));
+    } }, icon('lock'), 'Allow page access again'));
+  }
 
   // A finished report leads; the setup below it folds away so the results aren't pushed off screen.
   if (migrate) body.push(...renderLcimPanel());
@@ -398,11 +405,12 @@ function renderLciReport(source) {
   $('sourceDetail').replaceChildren(...detailHeader(source), ...body);
 }
 
+/** One connection, as a nav row: the shared vocabulary, so this reads like every other app. */
 function lcirStatusLine(ok, title, text, action) {
-  return h('div', { class: 'lcir-status' },
-    h('span', { class: 'lcir-dot' + (ok ? ' is-ok' : '') }, icon(ok ? 'check' : 'dot')),
-    h('span', { class: 'lcir-status-text' }, h('strong', { text: title }), h('small', { text })),
-    action || '');
+  return h('div', { class: 'nav-row no-icon is-static' },
+    h('span', { class: 'nav-text' }, h('strong', { text: title }), h('small', { class: ok ? null : 'is-warn', text })),
+    action || h('span', { class: 'chip ' + (ok ? 'chip-success' : 'chip-neutral'), text: ok ? 'Ready' : 'Not ready' }),
+    '');
 }
 
 async function lcirOpen(url) {
@@ -418,10 +426,11 @@ function renderLcirHistory() {
     h('span', { text: t.lci }),
     lcirHistoryChip(t)));
   const total = s.setup.history.length;
-  return h('section', { class: 'card' },
-    h('h2', { class: 'card-title', text: 'LCI’s own migration runs' }),
-    h('p', { class: 'muted small', text: total ? total + ' run' + (total === 1 ? '' : 's') + ' of “Migrate Data to Lifecycle Manager”. Latest run per data type; hover for every run.' : 'Lifecycle Insights has no migration runs on record.' }),
+  return h('div', {},
+    h('div', { class: 'list-head' }, h('h2', { text: 'LCI’s own migration runs' }),
+      h('span', { text: total ? total + ' run' + (total === 1 ? '' : 's') : 'none' })),
     h('div', { class: 'lcir-history' }, ...rows),
+    h('p', { class: 'field-help', text: total ? total + ' run' + (total === 1 ? '' : 's') + ' of “Migrate Data to Lifecycle Manager”. Latest run per data type; hover for every run.' : 'Lifecycle Insights has no migration runs on record.' }),
     Object.keys(by).some((k) => ![...L.TYPES, ...L.ACCOUNT_TYPES].some((t) => t.history.includes(k)))
       ? h('p', { class: 'muted small', text: 'Other runs: ' + Object.keys(by).filter((k) => ![...L.TYPES, ...L.ACCOUNT_TYPES].some((t) => t.history.includes(k))).join(', ') }) : '');
 }
@@ -482,8 +491,8 @@ function renderLcirPicker() {
     return h('label', { class: 'toggle-chip' + (running ? ' is-disabled' : '') }, box, t.lci);
   };
   const allTypesOn = L.TYPES.every((t) => s.types.has(t.id));
-  return h('section', { class: 'card' },
-    h('div', { class: 'list-head', style: 'margin-top:0' }, h('h2', { text: 'Data to compare' }),
+  return h('div', {},
+    h('div', { class: 'list-head' }, h('h2', { text: 'Data to compare' }),
       h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
         for (const t of L.TYPES) allTypesOn ? s.types.delete(t.id) : s.types.add(t.id);
         rerenderLcir();
@@ -542,7 +551,9 @@ function renderLcirProgress() {
 
 function mountLcirBar() {
   const s = lcirState();
-  if ((!s.setup && !s.run?.running) || (s.mode || 'migrate') === 'migrate') { clearActionBar(); return; }
+  // Migrate and the drill-downs set their own bar as they render; only clear what nothing owns.
+  if ((s.mode || 'migrate') === 'migrate') { if (!s.setup) clearActionBar(); return; }
+  if (!s.setup && !s.run?.running) { clearActionBar(); return; }
   const r = s.run;
   if (r?.running) {
     setActionBar({ info: r.done + '/' + r.total + ' compared', actions: [
