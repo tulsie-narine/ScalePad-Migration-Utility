@@ -2488,6 +2488,39 @@ async function tenantReplayAnswers(detail, a, newId, repairing) {
  * Returns per-type counts, warnings, and errors. Never re-creates anything already in the ledger.
  */
 const tenantProductCache = new Map();
+// ----- meeting contact attendees -----
+// A contact attendee is matched to the destination client's own contact: by email first, then by full name.
+// The same person can be synced twice (for example from a PSA and from Microsoft 365), so a match picks
+// one real contact id rather than an email that may point at two records.
+function tenantNormName(value) { return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function tenantContactName(d) { return d?.name?.full || [d?.name?.first, d?.name?.last].filter(Boolean).join(' ') || d?.label || ''; }
+function tenantContactEmail(d) { return String(d?.contact_info?.email || d?.email || '').trim().toLowerCase(); }
+function tenantMatchContact(attendee, list) {
+  const email = String(attendee?.email || '').trim().toLowerCase();
+  if (email) {
+    const hits = list.filter((d) => tenantContactEmail(d) === email);
+    if (hits.length) return hits[0];
+  }
+  const name = tenantNormName(attendee?.label);
+  if (name) {
+    const hits = list.filter((d) => tenantNormName(tenantContactName(d)) === name);
+    if (hits.length) return hits[0];
+  }
+  return null;
+}
+async function tenantClientContacts(side, clientId) {
+  const out = [];
+  let cursor = null;
+  for (let page = 0; page < 50; page++) {
+    const path = '/core/v1/contacts?filter[client.id]=eq:' + encodeURIComponent(clientId) + '&page_size=200' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+    const res = await tenantFetch(side, path, { method: 'POST', body: {} });
+    out.push(...(res?.data || []));
+    cursor = res?.next_cursor;
+    if (!cursor) break;
+  }
+  return out;
+}
+
 async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, options = {} }) {
   const ledger = await tenantLedger();
   const out = { counts: {}, warnings: [], errors: [] };
@@ -2706,24 +2739,96 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
   // ----- Phase 2 client records -----
   const createdMeetings = [];
   let outlookNoted = false;
+  let destContacts = null;
+  let contactListNoted = false;
+  const loadDestContacts = async () => {
+    if (destContacts) return destContacts;
+    try { destContacts = await tenantClientContacts('dest', dst.id); }
+    catch (error) {
+      destContacts = [];
+      if (!contactListNoted) { contactListNoted = true; out.warnings.push('Meetings — could not list the destination client\'s contacts (' + error.message + '); customer attendees are matched by email only.'); }
+    }
+    return destContacts;
+  };
+  // Source contact attendees -> [{ key, name }] for the destination, plus the names with no destination contact.
+  const resolveContactAttendees = async (attendees) => {
+    const keys = [];
+    const missing = [];
+    const seen = new Set();
+    if (sameTenant) {
+      for (const c of attendees) if (c?.id && !c.is_deleted && !seen.has(c.id)) { seen.add(c.id); keys.push({ key: { id: c.id }, id: c.id, email: tenantContactEmail(c), name: c.label || c.email || c.id }); }
+      return { keys, missing };
+    }
+    const list = attendees.length ? await loadDestContacts() : [];
+    for (const c of attendees) {
+      const name = c?.label || c?.email || c?.id || 'Unknown contact';
+      const hit = list.length ? tenantMatchContact(c, list) : null;
+      if (hit) {
+        if (!seen.has(hit.id)) { seen.add(hit.id); keys.push({ key: { id: hit.id }, id: hit.id, email: tenantContactEmail(hit), name }); }
+      } else if (!list.length && c?.email && !c.is_deleted) {
+        // No contact list to match against: fall back to the email lookup the API offers.
+        const email = String(c.email).trim().toLowerCase();
+        if (!seen.has(email)) { seen.add(email); keys.push({ key: { email: c.email, client_key: { id: dst.id } }, id: null, email, name }); }
+      } else if (!c?.is_deleted) missing.push(name);
+    }
+    return { keys, missing };
+  };
+  // Add every resolved contact the destination meeting does not have yet; returns the names that still did not land.
+  const syncContactAttendees = async (meetingId, keys) => {
+    const mp = '/cs/v1/meetings/' + meetingId;
+    const present = async () => {
+      const got = (await tenantFetch('dest', mp).catch(() => null))?.meeting?.contact_attendees || [];
+      return { ids: new Set(got.map((c) => c.id)), emails: new Set(got.map((c) => tenantContactEmail(c)).filter(Boolean)) };
+    };
+    const has = (p, k) => (k.id && p.ids.has(k.id)) || (k.email && p.emails.has(k.email));
+    let p = await present();
+    const toAdd = keys.filter((k) => !has(p, k));
+    if (!toAdd.length) return { added: 0, failed: [] };
+    try { await tenantFetch('dest', mp + '/attendees/contacts', { method: 'POST', body: { contact_keys: toAdd.map((k) => k.key) } }); }
+    catch {
+      // One bad key must not drop the rest: add them one at a time.
+      for (const k of toAdd) { try { await tenantFetch('dest', mp + '/attendees/contacts', { method: 'POST', body: { contact_keys: [k.key] } }); } catch { /* reported below */ } }
+    }
+    p = await present();
+    const failed = toAdd.filter((k) => !has(p, k)).map((k) => k.name);
+    return { added: toAdd.length - failed.length, failed };
+  };
+  const attendeeWarnings = (title, missing, failed) => {
+    if (missing.length) out.warnings.push('Meeting "' + title + '" — no matching contact in the destination client for: ' + missing.join(', ') + '. Add them to the client, then run again.');
+    if (failed.length) out.warnings.push('Meeting "' + title + '" — the destination did not accept these attendees: ' + failed.join(', ') + '.');
+  };
 
   if (objects.meetings) tenantPhase('Copying meetings');
   if (objects.meetings) {
     for (const m of await srcList('/cs/v1/meetings?' + clientFilter, 'Meetings')) {
       const lk = dst.id + '|meeting|' + m.id;
-      if (ledger[lk]) { bump('meetings', 'skipped'); continue; }
+      if (ledger[lk]) {
+        bump('meetings', 'skipped');
+        // Copied on an earlier run: bring over any customer attendees that copy is missing.
+        if (typeof ledger[lk] === 'string' && !sameTenant) {
+          try {
+            const x = (await tenantFetch('source', '/cs/v1/meetings/' + m.id))?.meeting || m;
+            const { keys, missing } = await resolveContactAttendees(x.contact_attendees || []);
+            const r = keys.length ? await syncContactAttendees(ledger[lk], keys) : { added: 0, failed: [] };
+            if (r.added) bump('meetings with attendees restored', 'created');
+            attendeeWarnings(x.title || 'Meeting', missing, r.failed);
+          } catch { /* the meeting copy itself is fine; attendees are retried on the next run */ }
+        }
+        continue;
+      }
       try {
         const x = (await tenantFetch('source', '/cs/v1/meetings/' + m.id))?.meeting || m;
         const ob = x.owned_by;
         const obId = typeof ob === 'string' ? ob : ob?.id;
         const obEmail = typeof ob === 'object' ? ob?.email : null;
         const owner = obId || obEmail ? (mapUserQuiet(obId, obEmail) || primaryUserId) : null;
+        const contacts = await resolveContactAttendees(x.contact_attendees || []);
         const body = {
           client_key: { id: dst.id }, title: x.title || 'Meeting', type: mapId('meetingTypes', x.meeting_type?.meeting_type_id),
           starts_at: x.starts_at || null, ends_at: x.ends_at || null, agenda_json: x.agenda_json || null,
           owned_by: owner ? { id: owner } : null,
           user_attendee_keys: (x.user_attendee_ids || []).map((u) => mapUserQuiet(u, null)).filter(Boolean).map((id) => ({ id })),
-          contact_attendee_keys: (x.contact_attendees || []).filter((c) => !c.is_deleted).map((c) => (sameTenant ? { id: c.id } : c.email ? { email: c.email, client_key: { id: dst.id } } : null)).filter(Boolean),
+          contact_attendee_keys: contacts.keys.map((k) => k.key),
           external_attendees: (x.external_attendees || []).filter(Boolean),
           outlook_linking_disabled: true, // copies must not create calendar events
         };
@@ -2740,30 +2845,18 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
             return tenantFetch('dest', '/cs/v2/meetings', { method: 'POST', body: rest });
           }
         };
-        let contactsToAdd = [];
         try { created = await post(body); }
         catch (error) {
           if (!body.contact_attendee_keys.length || !/-> (400|404|422)/.test(error.message)) throw error;
-          // One unknown contact must not drop everyone: create without contacts, then add each one on its own.
+          // One unknown contact must not drop everyone: create without contacts, then add them below.
           created = await post({ ...body, contact_attendee_keys: [] });
-          contactsToAdd = body.contact_attendee_keys;
         }
         await record(lk, created.id);
         createdMeetings.push([m.id, created.id]);
         const mp = '/cs/v1/meetings/' + created.id;
-        const emailOf = (k) => String(k.email || '').toLowerCase();
         // Verify what the destination stored and add any contact that did not land.
-        if (!contactsToAdd.length && body.contact_attendee_keys.length) {
-          const got = (await tenantFetch('dest', mp).catch(() => null))?.meeting?.contact_attendees || [];
-          const have = new Set(got.map((c) => String(c.email || '').toLowerCase()).filter(Boolean));
-          contactsToAdd = sameTenant ? [] : body.contact_attendee_keys.filter((k) => !have.has(emailOf(k)));
-        }
-        const unresolved = [];
-        for (const k of contactsToAdd) {
-          try { await tenantFetch('dest', mp + '/attendees/contacts', { method: 'POST', body: { contact_keys: [k] } }); }
-          catch { unresolved.push(k.email || k.id); }
-        }
-        if (unresolved.length) out.warnings.push('Meeting "' + body.title + '" — attendees not found among the destination client\'s contacts: ' + unresolved.join(', ') + '.');
+        const synced = contacts.keys.length ? await syncContactAttendees(created.id, contacts.keys) : { failed: [] };
+        attendeeWarnings(body.title, contacts.missing, synced.failed);
         if (x.is_complete) {
           const setDone = () => tenantFetch('dest', mp + '/completion-status', { method: 'PUT', body: { is_completed: true } });
           await attempt(out.warnings, 'Meeting "' + body.title + '" complete', setDone);
