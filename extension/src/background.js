@@ -1733,16 +1733,32 @@ const LEDGER_GET = {
   note: (id) => '/cs/v1/notes/' + id, assessment: (id) => '/cs/v1/assessments/' + id, agreement: (id) => '/cs/v1/agreements/' + id,
   deliverable: (id) => '/cs/v1/deliverables/' + id, task: (id) => '/app/v1/tasks/' + id,
 };
+// A deleted assessment keeps answering GET /cs/v1/assessments/{id} with its old body, client and all, so a 404
+// never comes and the entry looks healthy. The client's own list is the truth: ScalePad drops the assessment from
+// it (and from the UI) the moment it is deleted. Only types whose client-scoped list is known to be complete belong
+// here — an incomplete list would drop a live entry and copy the record twice, which is worse than a stale skip.
+// Tasks are deliberately absent: they also hang off initiatives and meetings, so the client filter can miss them.
+const LEDGER_LIST = {
+  assessment: (c) => '/cs/v1/assessments?filter%5Bclient.id%5D=eq%3A' + c,
+};
 async function healLedger(dstClientId, types) {
   const ledger = await tenantLedger();
   const stale = [];
   for (const t of types) {
     const get = LEDGER_GET[t];
     if (!get) continue;
+    // Fetch the live set once per type. If the listing fails, leave it null and fall back to the 404 probe alone,
+    // so a hiccup still cannot cause duplicates.
+    let live = null;
+    if (LEDGER_LIST[t]) {
+      try { live = new Set((await tenantPages('dest', LEDGER_LIST[t](encodeURIComponent(dstClientId)))).map((r) => r?.id).filter(Boolean)); }
+      catch (_e) { live = null; }
+    }
     const prefix = dstClientId + '|' + t + '|';
     for (const [k, v] of Object.entries(ledger)) {
       if (!k.startsWith(prefix)) continue;
       if (!v || v === 'created' || typeof v !== 'string') { stale.push(k); continue; }
+      if (live && !live.has(v)) { stale.push(k); continue; } // deleted: readable by id, gone from the client
       try { await tenantFetch('dest', get(encodeURIComponent(v))); }
       catch (error) { if (/-> 404/.test(error.message)) stale.push(k); }
     }
@@ -2975,14 +2991,13 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
       // The link route and this payload are correct, so a 404 here means one of the ids it names is no
       // longer in the destination. Work out which, and say so instead of leaving a bare URL in the notes.
       if (linkFailed) {
+        // A deleted assessment still answers GET by id, so ask the client's list instead.
+        const liveA = await tenantPages('dest', '/cs/v1/assessments?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(dst.id))
+          .then((rows) => new Set(rows.map((r) => r?.id).filter(Boolean))).catch(() => null);
         const gone = [];
         if (!(await tenantFetch('dest', '/cs/v1/initiatives/' + dInit).catch(() => null))) gone.push('initiative (' + dInit + ')');
-        for (const dA of Object.keys(byAssessment)) {
-          if (!(await tenantFetch('dest', '/cs/v1/assessments/' + dA).catch(() => null))) gone.push('assessment (' + dA + ')');
-        }
-        if (gone.length) w.push('Assessment findings: the copied ' + gone.join(' and ') + ' is no longer in the destination, so its findings could not be linked');
-        // Seen on some clients: every id is present and on the right client, and the link is still
-        // refused. Nothing here can fix that, so say so rather than implying the mapping is wrong.
+        for (const dA of Object.keys(byAssessment)) if (liveA && !liveA.has(dA)) gone.push('assessment (' + dA + ')');
+        if (gone.length) w.push('Assessment findings: the copied ' + gone.join(' and ') + ' has been deleted from the destination, so its findings could not be linked. Run again to copy it back');
         else w.push('Assessment findings: the destination refused the link even though the initiative and the assessment are both there, on the same client. Link these findings in the destination, or raise it with ScalePad support');
       }
       // Recorded only once the links land, so a re-run repairs them instead of skipping this initiative.
