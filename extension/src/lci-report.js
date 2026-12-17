@@ -113,9 +113,20 @@ async function lcirLoadSetup() {
   const [lci, sp] = await Promise.all([lcirReadLci({ mode: 'setup' }), lcirReadSp(LCIR().spAccountReqs())]);
   s.loading = false;
   s.accessError = !lci.ok && !!lci.access;
-  if (!lci.ok) s.error = lci.error;
-  else if (!sp.ok) s.error = sp.error;
-  else {
+  const diag = (eventType, severity, message, metadata) => window.ScalePadDiagnostics?.record({ eventType, severity, stepName: 'Load Lifecycle Insights clients', message, metadata: { lciTabFound: !!s.tabs.lci, scalePadReadVia: isConnected() ? 'api_key' : 'lm_tab', ...metadata } });
+  if (!lci.ok) {
+    s.error = lci.error;
+    s.lastLoadError = { source: 'Lifecycle Insights', message: lci.error, accessBlocked: !!lci.access, sessionExpired: !!lci.auth, at: new Date().toISOString() };
+    diag('load_clients_failed', 'error', 'Lifecycle Insights client list failed: ' + lci.error, { failedSide: 'lifecycle_insights', accessBlocked: !!lci.access, sessionExpired: !!lci.auth });
+  } else if (!sp.ok) {
+    s.error = sp.error;
+    s.lastLoadError = { source: 'ScalePad CS', message: sp.error, sessionExpired: !!sp.auth, at: new Date().toISOString() };
+    diag('load_clients_failed', 'error', 'ScalePad CS read failed: ' + sp.error, { failedSide: 'scalepad_cs', sessionExpired: !!sp.auth });
+  } else {
+    s.lastLoadError = null;
+    const count = (lci.mappings || []).length;
+    if (!count) diag('load_clients_empty', 'warning', 'Lifecycle Insights returned 0 connected clients. Clients must be linked to ScalePad CS in LCI\u2019s own Migrate Data to Lifecycle Manager tool first.', { mappedClients: 0, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
+    else diag('load_clients_ok', 'info', count + ' mapped clients loaded.', { mappedClients: count, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
     s.setup = { ...lci, sp: { ...sp.data, errors: sp.errors } };
     const known = new Set(lci.mappings.map((m) => String(m.lci_tenant_company_id)));
     s.selected = new Set([...s.selected].filter((id) => known.has(id)));
@@ -381,6 +392,8 @@ function renderLcirPicker() {
   };
   return h('section', { class: 'card' },
     h('h2', { class: 'card-title', text: 'Clients to compare' }),
+    !s.setup.mappings.length ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', {}, h('strong', { text: 'No clients are linked in Lifecycle Insights' }),
+      h('p', { class: 'small', text: 'This list comes from Lifecycle Insights’ own client mapping, not from your API key. In Lifecycle Insights, open Migrate Data to Lifecycle Manager and connect each client to its ScalePad CS client, then click Reload clients. If you have already done that, use Help › Report a problem and send the file to support.' }))) : '',
     h('p', { class: 'muted small', text: s.setup.mappings.length + ' clients are linked in LCI’s migration mapping. Each is compared with the ScalePad CS client it’s linked to.' }),
     h('div', { class: 'type-grid' }, ...L.TYPES.map(typeChip)),
     h('p', { class: 'muted small', text: 'Recommendation and assessment templates are compared once for the whole account.' }),

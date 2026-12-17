@@ -448,7 +448,10 @@ function diagnosticContext(extra = {}) {
       apiConfigured: !!state.config?.apiKey,
       defaultAssignedUserConfigured: !!state.config?.evaluateUserId,
     },
-    sanitizedErrorDetails: extra.error ? [String(extra.error)] : [],
+    sanitizedErrorDetails: [
+      ...(extra.error ? [String(extra.error)] : []),
+      ...(state.lcir?.lastLoadError ? ['Load clients (' + state.lcir.lastLoadError.source + '): ' + state.lcir.lastLoadError.message] : []),
+    ],
     ...extra,
   };
 }
