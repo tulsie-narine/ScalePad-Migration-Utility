@@ -2792,9 +2792,10 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
     let custom = 0;
     const dvRows = await srcList('/cs/v1/deliverables?' + clientFilter, 'Deliverables');
     if (!dvRows.length) out.warnings.push('Deliverables — none found for this client in the source tenant (meeting agendas are not included).');
+    const toPublish = []; // [source deliverable, destination id]: reports that were Published in the source
     for (const dv of dvRows) {
       const lk = dst.id + '|deliverable|' + dv.id;
-      if (ledger[lk]) { bump('deliverables', 'skipped'); continue; }
+      if (ledger[lk]) { bump('deliverables', 'skipped'); if (dv.status === 'Published' && ledger[lk] !== 'created') toPublish.push([dv, ledger[lk]]); continue; }
       const tpl = mapId('deliverableTemplates', dv.template_id);
       try {
         let r = null;
@@ -2828,11 +2829,29 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
           }
           if (dropped) out.warnings.push('Deliverable "' + dv.name + '" — ' + dropped + ' integration component(s) left out; re-add them in the destination.');
         }
-        await record(lk, r?.deliverable?.id || r?.id || 'created');
+        const newId = r?.deliverable?.id || r?.id || null;
+        await record(lk, newId || 'created');
+        if (newId && dv.status === 'Published') toPublish.push([dv, newId]);
         if (r?.omitted_component_keys?.length) out.warnings.push('Deliverable "' + dv.name + '" — ' + r.omitted_component_keys.length + ' integration section(s) skipped (integration not set up for this client).');
         bump('deliverables', 'created');
       } catch (error) { bump('deliverables', 'failed'); out.errors.push('Deliverable "' + (dv.name || dv.id) + '": ' + error.message); }
       await sleep(150);
+    }
+    // Reports that were Ready (Published) in the source: publish the copy once its sections have finished building.
+    for (const [dv, id] of toPublish) {
+      try {
+        let failed = [];
+        for (let i = 0; i < 20; i++) {
+          const comps = ((await tenantFetch('dest', '/cs/v1/deliverables/' + encodeURIComponent(id)).catch(() => null))?.deliverable?.sections || []).flatMap((x) => x.components || []);
+          if (comps.some((c) => c.snapshot_status === 'InProgress')) { await sleep(1500); continue; }
+          failed = comps.filter((c) => c.snapshot_status === 'Failed').map((c) => c.id);
+          break;
+        }
+        const body = { status: 'Published' };
+        if (failed.length) body.omit_failed_components = failed;
+        await tenantFetch('dest', '/cs/v1/deliverables/' + encodeURIComponent(id), { method: 'PATCH', body });
+        if (failed.length) out.warnings.push('Deliverable "' + dv.name + '" — published without ' + failed.length + ' component(s) that failed to build.');
+      } catch (error) { out.warnings.push('Deliverable "' + dv.name + '" — copied but could not be published (left as Draft): ' + error.message.slice(0, 160)); }
     }
     if (custom) out.warnings.push(custom + ' deliverable(s) without a matching template were not rebuilt (their content is generated from live data).');
   }
