@@ -71,7 +71,12 @@ h1, h2, h3, p { margin: 0; }
 .hdr-btn { position: relative; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font-size: 15px; font-weight: 500; }
 .hdr-btn:hover, .hdr-btn.is-active { background: var(--oxygen); }
 .hdr-btn svg { width: 18px; height: 18px; }
-.hdr-btn .issues-badge { position: static; margin-left: -2px; }
+/* The count is its own button beside Apps, not inside it: it goes straight to Migration issues. */
+.hdr-apps { display: inline-flex; align-items: center; }
+.hdr-apps .hdr-btn { padding-right: 8px; }
+.hdr-apps .issues-badge { position: static; margin-left: -4px; margin-right: 4px; font-family: inherit; cursor: pointer; }
+.hdr-apps .issues-badge:hover { filter: brightness(1.08); }
+.hdr-apps .issues-badge:focus-visible { outline: 2px solid var(--atmosphere); outline-offset: 2px; }
 .hdr-help svg { width: 22px; height: 22px; stroke-width: 1.6; }
 .icon-btn { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); }
 .icon-btn:hover { background: var(--oxygen); color: var(--text); }

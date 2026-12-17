@@ -1549,7 +1549,9 @@ function renderIssuesBadge() {
   badge.hidden = !list.length;
   badge.textContent = list.length > 99 ? '99+' : String(list.length);
   badge.classList.toggle('is-error', errors > 0);
-  $('appsBtn').setAttribute('aria-label', list.length ? 'Apps (' + list.length + ' migration issue' + (list.length === 1 ? '' : 's') + ' to review)' : 'Apps');
+  const label = list.length + ' migration issue' + (list.length === 1 ? '' : 's') + ' to review';
+  badge.setAttribute('aria-label', label);
+  badge.setAttribute('data-tip', label);
   if (state.view === 'home' && $('homeBody')) renderHome();
 }
 
@@ -5897,6 +5899,8 @@ for (const button of document.querySelectorAll('[data-go]')) {
 }
 $('homeLogoBtn').addEventListener('click', () => setView('home'));
 $('appsBtn').addEventListener('click', () => appsOpen('all'));
+// The count opens Migration issues directly, rather than the Apps list it sits next to.
+$('issuesBadge').addEventListener('click', () => { state.issuesFilter = 'all'; setView('issues'); });
 $('helpBtn').addEventListener('click', () => openHelp(helpTopic()));
 $('settingsBtn').addEventListener('click', () => openSettings());
 $('refreshContextBtn').addEventListener('click', () => refreshContext());
