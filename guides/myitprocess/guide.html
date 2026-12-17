@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MyITProcess to ScalePad CS: Migration Utility guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  @page { size: 8.5in 11in; margin: 0; }
+  :root {
+    --dark-matter: #0A1C2B; --atmosphere: #489D7E; --radar: #226093; --lunar: #3F96B4;
+    --oxygen: #F5F5F5; --moon-rock: #7E8081; --solar-flare: #EBA900; --red-alert: #BB4A26;
+    --ink-2: #3A4A57; --ink-3: #6B7680; --line: #E1E4E6; --white: #FFFFFF;
+    --atm-tint: #E6F3EE; --radar-tint: #E5EEF6; --flare-tint: #FDF4DC;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: Inter, "Segoe UI", system-ui, sans-serif; color: var(--dark-matter); -webkit-print-color-adjust: exact; print-color-adjust: exact; font-size: 10.5pt; line-height: 1.5; }
+  h1, h2, h3, h4, p { margin: 0; }
+  .page { width: 8.5in; height: 11in; position: relative; overflow: hidden; page-break-after: always; break-after: page; background: var(--oxygen); }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+
+  /* ---------- cover ---------- */
+  .cover, .back { background: var(--dark-matter); color: #fff; }
+  .page > img.bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover .inner { position: absolute; inset: 0; padding: .75in .75in .6in; display: flex; flex-direction: column; }
+  .cover .logo { width: 2.1in; }
+  .cover .eyebrow { margin-top: 1.05in; display: inline-flex; align-items: center; gap: 10px; font-size: 10pt; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: #BFE3D5; }
+  .cover .eyebrow::before { content: ""; width: 28px; height: 3px; border-radius: 2px; background: var(--atmosphere); }
+  .cover h1 { margin-top: 16px; font-size: 40pt; line-height: 1.04; font-weight: 800; letter-spacing: -.02em; max-width: 6.2in; }
+  .cover h1 span { color: #8FD3BA; }
+  .cover .sub { margin-top: 16px; font-size: 13.5pt; font-weight: 300; line-height: 1.45; max-width: 5in; color: #DCE6EE; }
+  .cover .pair { margin-top: 26px; display: flex; align-items: center; gap: 12px; }
+  .cover .pair .chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; background: #1B3346; border: 1px solid #36506A; font-size: 10pt; font-weight: 600; }
+  .cover .pair .chip img { width: 22px; height: 22px; border-radius: 6px; background: #fff; padding: 2px; }
+  .cover .pair .arrow { color: #8FD3BA; font-size: 16pt; }
+  .cover .foot { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; font-size: 9pt; color: #C9D6E0; }
+  .cover .foot strong { display: block; color: #fff; font-size: 10pt; }
+
+  /* ---------- running header / footer ---------- */
+  .run { position: absolute; left: .6in; right: .6in; top: .38in; display: flex; justify-content: space-between; align-items: center; font-size: 8pt; color: var(--ink-3); letter-spacing: .06em; text-transform: uppercase; font-weight: 600; }
+  .run img { height: 15px; }
+  .foot-run { position: absolute; left: .6in; right: .6in; bottom: .35in; display: flex; justify-content: space-between; font-size: 8pt; color: var(--ink-3); }
+  .foot-run b { color: var(--dark-matter); }
+  .body { position: absolute; left: .6in; right: .6in; top: .85in; bottom: .75in; }
+  .band { position: absolute; left: 0; top: 0; bottom: 0; width: .16in; background: linear-gradient(180deg, var(--atmosphere), var(--radar)); }
+
+  /* ---------- type ---------- */
+  .kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 8.5pt; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--atmosphere); }
+  .step-no { width: 30px; height: 30px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--dark-matter); color: #fff; font-weight: 700; font-size: 11pt; letter-spacing: 0; }
+  h2.title { margin-top: 10px; font-size: 24pt; line-height: 1.12; font-weight: 800; letter-spacing: -.015em; }
+  .lede { margin-top: 10px; font-size: 11.5pt; font-weight: 300; color: var(--ink-2); max-width: 6.3in; }
+  h3 { font-size: 12.5pt; font-weight: 700; margin: 0 0 6px; }
+  h4 { font-size: 8.5pt; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 6px; }
+  p + p { margin-top: 8px; }
+  b, strong { font-weight: 600; }
+  .ui { font-weight: 600; color: var(--dark-matter); background: #fff; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; white-space: nowrap; font-size: 9.5pt; }
+  .path { font-weight: 600; color: var(--radar); }
+  code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 9pt; background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+
+  /* ---------- layout bits ---------- */
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: .3in; }
+  .split { display: grid; grid-template-columns: 1fr 2.65in; gap: .35in; align-items: start; }
+  .split.rev { grid-template-columns: 2.65in 1fr; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .card + .card { margin-top: 12px; }
+  ol.steps { list-style: none; margin: 0; padding: 0; counter-reset: s; display: grid; gap: 10px; }
+  ol.steps > li { counter-increment: s; position: relative; padding-left: 34px; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: -1px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--atmosphere); color: #fff; font-size: 9pt; font-weight: 700; }
+  ol.steps > li > b:first-child { display: block; }
+  ul.ticks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  ul.ticks li { position: relative; padding-left: 20px; }
+  ul.ticks li::before { content: ""; position: absolute; left: 2px; top: 6px; width: 9px; height: 5px; border-left: 2px solid var(--atmosphere); border-bottom: 2px solid var(--atmosphere); transform: rotate(-45deg); }
+  .note { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 10px 12px; border-radius: 10px; font-size: 9.5pt; line-height: 1.45; }
+  .note .ic { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; font-weight: 800; font-size: 10pt; }
+  .note.tip { background: var(--radar-tint); color: #1B4E78; } .note.tip .ic { background: var(--radar); color: #fff; }
+  .note.warn { background: var(--flare-tint); color: #6B4E00; } .note.warn .ic { background: var(--solar-flare); color: var(--dark-matter); }
+  .note.good { background: var(--atm-tint); color: #2D7259; } .note.good .ic { background: var(--atmosphere); color: #fff; }
+  .note + .note { margin-top: 8px; }
+
+  /* screens */
+  .screen { position: relative; background: #fff; border-radius: 16px; padding: 6px; box-shadow: 0 6px 18px rgba(10,28,43,.12); border: 1px solid #D9DEE2; }
+  .screen .clip { border-radius: 11px; overflow: hidden; position: relative; }
+  .screen img { display: block; width: 100%; }
+  .screen.crop .clip { height: var(--h, 5in); }
+  .screen.crop img { object-fit: cover; object-position: top; height: 100%; }
+  .screen.crop .clip::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 36px; background: linear-gradient(rgba(255,255,255,0), #fff); }
+  .cap { margin-top: 8px; font-size: 8.5pt; color: var(--ink-3); text-align: center; }
+  .pin { position: absolute; width: 24px; height: 24px; border-radius: 50%; background: var(--solar-flare); color: var(--dark-matter); font-weight: 800; font-size: 10pt; display: grid; place-items: center; box-shadow: 0 0 0 3px #fff, 0 2px 6px rgba(0,0,0,.25); z-index: 2; }
+  .ring { position: absolute; border: 3px solid var(--solar-flare); border-radius: 10px; z-index: 2; box-shadow: 0 0 0 3px rgba(235,169,0,.25); }
+
+  table.map { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+  table.map th, table.map td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.map thead th { font-size: 8pt; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; border-bottom: 2px solid var(--dark-matter); }
+  table.map td:first-child { font-weight: 600; width: 36%; }
+  table.map tr:last-child td { border-bottom: 0; }
+  .arrow-cell { color: var(--atmosphere); font-weight: 700; padding-right: 0 !important; width: 18px; }
+
+  /* overview phases */
+  .phases { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 18px; }
+  .phase { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 12px 14px; position: relative; }
+  .phase .n { font-size: 8pt; font-weight: 700; letter-spacing: .1em; color: var(--atmosphere); text-transform: uppercase; }
+  .phase strong { display: block; font-size: 11.5pt; margin-top: 4px; }
+  .phase span { display: block; font-size: 8.8pt; color: var(--ink-3); margin-top: 4px; line-height: 1.4; }
+  .phase .t { position: absolute; top: 10px; right: 10px; font-size: 7.5pt; font-weight: 600; color: var(--ink-3); background: var(--oxygen); border-radius: 999px; padding: 1px 7px; }
+
+  /* chrome illustration */
+  .chromeill .head strong { white-space: nowrap; }
+  .chromeill .toggle { white-space: nowrap; font-size: 8.5pt; }
+  .chromeill { background: #fff; border-radius: 12px; border: 1px solid #D9DEE2; overflow: hidden; box-shadow: 0 10px 28px rgba(10,28,43,.12); font-size: 9pt; }
+  .chromeill .bar { background: #EEF1F4; padding: 7px 10px; display: flex; gap: 6px; align-items: center; }
+  .chromeill .bar i { width: 9px; height: 9px; border-radius: 50%; background: #C9D0D6; display: inline-block; }
+  .chromeill .bar .url { margin-left: 8px; flex: 1; background: #fff; border-radius: 999px; padding: 3px 10px; color: var(--ink-2); font-size: 8.5pt; }
+  .chromeill .head { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .chromeill .head strong { font-size: 12pt; }
+  .toggle { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; position: relative; }
+  .toggle i { width: 30px; height: 16px; border-radius: 999px; background: var(--radar); position: relative; display: inline-block; }
+  .toggle i::after { content: ""; position: absolute; right: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+  .chromeill .btns { display: flex; gap: 8px; padding: 12px 14px; }
+  .chromeill .btns span { border: 1px solid #C9D0D6; border-radius: 6px; padding: 4px 8px; font-weight: 600; color: var(--radar); position: relative; white-space: nowrap; font-size: 8pt; }
+  .chromeill .ext { margin: 0 14px 14px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; }
+  .chromeill .ext img { width: 34px; height: 34px; border-radius: 8px; }
+  .chromeill .ext small { display: block; color: var(--ink-3); }
+  .chromeill .btns span.hl { border-color: var(--solar-flare); box-shadow: 0 0 0 2px rgba(235,169,0,.3); }
+  .mini-pin { position: absolute; top: -10px; right: -10px; width: 20px; height: 20px; font-size: 9pt; }
+
+  /* section openers */
+  .opener { background: var(--dark-matter); color: #fff; }
+  .opener::before { content: ""; position: absolute; inset: 0; background: radial-gradient(60% 45% at 85% 30%, rgba(63,150,180,.35), rgba(63,150,180,0) 70%), radial-gradient(50% 40% at 10% 90%, rgba(72,157,126,.35), rgba(72,157,126,0) 70%); }
+
+  /* back cover */
+
+  .back .inner { position: absolute; inset: 0; padding: .9in .75in; display: flex; flex-direction: column; }
+  .back h2 { font-size: 26pt; font-weight: 800; line-height: 1.1; max-width: 5.6in; margin-top: 1.2in; }
+  .back p { margin-top: 14px; font-size: 12pt; font-weight: 300; color: #DCE6EE; max-width: 5.4in; }
+  .back .links { margin-top: 28px; display: grid; gap: 10px; }
+  .back .links div { display: grid; grid-template-columns: 1.4in 1fr; font-size: 10pt; color: #DCE6EE; }
+  .back .links b { color: #8FD3BA; }
+  .back .end { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; }
+  .back .end img { width: 1.8in; }
+  .back .end small { color: #9FB2C2; font-size: 8.5pt; }
+
+  .compact .card { padding: 12px 14px; }
+  .compact table.map { font-size: 9pt; }
+  .compact table.map th, .compact table.map td { padding: 5px 8px; }
+  .compact ul.ticks { font-size: 9.5pt; gap: 4px; }
+  .legend { display: grid; gap: 8px; }
+  .legend div { display: grid; grid-template-columns: 118px 1fr; gap: 10px; align-items: start; font-size: 9.5pt; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 8.5pt; font-weight: 600; }
+  .pill.ok { background: var(--atm-tint); color: #2D7259; }
+  .pill.look { background: var(--flare-tint); color: #7A5800; }
+  .pill.auto { background: #ECEEF0; color: #4B5864; }
+  .pill.fail { background: #F8E6E0; color: #9A3A1C; }
+
+  .toc { display: grid; gap: 0; margin-top: 14px; }
+  .toc { grid-template-columns: 1fr 1fr; column-gap: .3in; }
+  .toc div { display: grid; grid-template-columns: 26px 1fr auto; gap: 6px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 9.5pt; }
+  .toc div span:first-child { color: var(--atmosphere); font-weight: 700; }
+  .toc div span:last-child { color: var(--ink-3); font-size: 9pt; }
+</style>
+</head>
+<body>
+
+<!-- ================= 1. COVER ================= -->
+<section class="page cover">
+  <img class="bg" src="assets/cover-front.jpg" alt="">
+  <div class="inner">
+    <img class="logo" src="assets/scalepad-logo-white.svg" alt="ScalePad">
+    <span class="eyebrow">Migration Utility guide</span>
+    <h1>Move from MyITProcess to <span>ScalePad CS</span></h1>
+    <p class="sub">Download and set up the ScalePad Migration Utility, then bring your review templates, Alignment reviews and Strategy recommendations across in one guided run.</p>
+    <div class="pair">
+      <span class="chip"><img src="assets/myitprocess-logo.png" alt="">MyITProcess</span>
+      <span class="arrow">→</span>
+      <span class="chip"><img src="assets/scalepad-icon.svg" alt="">ScalePad CS</span>
+    </div>
+    <div class="foot">
+      <div><strong>Step-by-step guide</strong>Migration Utility 1.11 · December 2026</div>
+      <div>scalepad.com</div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 2. OVERVIEW ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>MyITProcess → ScalePad CS</span></div>
+  <div class="body">
+    <span class="kicker">Overview</span>
+    <h2 class="title">Your migration at a glance</h2>
+    <p class="lede">The Migration Utility is a Chrome side panel. It reads MyITProcess through the tab you’re already signed in to, so there’s nothing to export, and writes into ScalePad CS through the ScalePad API.</p>
+
+    <div class="phases">
+      <div class="phase"><span class="t">2 min</span><span class="n">Steps 1–2</span><strong>Install</strong><span>Download the utility and load it into Chrome.</span></div>
+      <div class="phase"><span class="t">2 min</span><span class="n">Step 3</span><strong>Connect</strong><span>Add your ScalePad API key and default user.</span></div>
+      <div class="phase"><span class="t">5 min</span><span class="n">Steps 4–5</span><strong>Templates</strong><span>Turn review templates into assessment templates.</span></div>
+      <div class="phase"><span class="t">10+ min</span><span class="n">Steps 6–7</span><strong>Migrate</strong><span>Match clients, dry run, then migrate.</span></div>
+    </div>
+
+    <div class="grid2" style="margin-top:16px">
+      <div class="card">
+        <h3>Before you start</h3>
+        <ul class="ticks">
+          <li><b>Google Chrome</b> on a computer where you can add extensions.</li>
+          <li><b>A ScalePad API key</b> with read and write access to ScalePad CS (Lifecycle Manager). An account admin can create one.</li>
+          <li><b>A MyITProcess login</b> that can see your clients, reviews and Strategy.</li>
+          <li><b>Your clients in ScalePad CS</b> under the same names as in MyITProcess, usually from your PSA sync.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>What comes across</h3>
+        <table class="map">
+          <tbody>
+            <tr><td>Review templates</td><td class="arrow-cell">→</td><td>Assessment templates</td></tr>
+            <tr><td>Alignment reviews</td><td class="arrow-cell">→</td><td>Assessments, with every answer and comment</td></tr>
+            <tr><td>Strategy recommendations</td><td class="arrow-cell">→</td><td>Initiatives with budget, schedule and owner</td></tr>
+            <tr><td>Findings linked to a recommendation</td><td class="arrow-cell">→</td><td>Assessment questions linked to that initiative</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h3>In this guide</h3>
+      <div class="toc">
+        <div><span>01</span><span>Download the utility</span><span>3</span></div>
+        <div><span>02</span><span>Install it in Chrome</span><span>3</span></div>
+        <div><span>03</span><span>Connect ScalePad CS and personalize</span><span>4</span></div>
+        <div><span>04</span><span>Open MyITProcess in the panel</span><span>5</span></div>
+        <div><span>05</span><span>Create your review templates</span><span>6</span></div>
+        <div><span>06</span><span>Match clients and choose what to bring</span><span>7</span></div>
+        <div><span>07</span><span>Dry run, then migrate</span><span>8</span></div>
+        <div><span>08</span><span>How data maps, help and fixes</span><span>9–10</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>2</b></div>
+</section>
+
+<!-- ================= 3. DOWNLOAD + INSTALL ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>Get set up</span></div>
+  <div class="body">
+    <span class="kicker"><span class="step-no">1</span> Download</span>
+    <h2 class="title">Download the utility</h2>
+    <p class="lede">The utility is published on GitHub. Download the whole project as a ZIP file and unzip it somewhere you’ll keep it, such as your Documents folder.</p>
+
+    <div class="screen" style="margin-top:14px">
+      <div class="clip" style="height:2.35in"><img src="shots/github.png" alt="The Migration Utility on GitHub" style="object-fit:cover;object-position:top;height:100%"></div>
+    </div>
+    <ol class="steps" style="margin-top:14px;grid-template-columns:1fr 1fr;column-gap:.3in">
+      <li><b>Open the project page</b><span class="path">github.com/tulsie-narine/ScalePad-Migration-Utility</span></li>
+      <li><b>Click Code ▾ › Download ZIP</b>Then unzip it. Inside is a folder called <code>extension</code>: that’s the part Chrome loads.</li>
+    </ol>
+
+    <div style="margin-top:20px">
+      <span class="kicker"><span class="step-no">2</span> Install</span>
+      <h2 class="title" style="font-size:20pt">Load it into Chrome</h2>
+    </div>
+    <div class="split" style="margin-top:12px">
+      <ol class="steps">
+        <li><b>Open the extensions page</b>Type <code>chrome://extensions</code> in the address bar.</li>
+        <li><b>Turn on Developer mode</b>The switch is in the top-right corner.</li>
+        <li><b>Click Load unpacked</b>Choose the <code>extension</code> folder from the ZIP you unzipped.</li>
+        <li><b>Pin it and open it</b>Click the puzzle-piece icon, pin ScalePad Migration Utility, then click its icon to open the side panel.</li>
+      </ol>
+      <div>
+        <div class="chromeill" style="position:relative"><span class="pin" style="right:6px;top:44px">2</span><span class="pin" style="left:96px;top:68px">3</span>
+          <div class="bar"><i></i><i></i><i></i><span class="url">chrome://extensions</span></div>
+          <div class="head"><strong>Extensions</strong><span class="toggle">Developer mode <i></i></span></div>
+          <div class="btns"><span class="hl">Load unpacked</span><span>Pack extension</span></div>
+          <div class="ext"><img src="assets/scalepad-icon.svg" alt=""><div><b>ScalePad Migration Utility</b><small>Version 1.11.0</small></div><span class="toggle"><i></i></span></div>
+        </div>
+        <p class="cap">Illustration of Chrome’s extensions page</p>
+      </div>
+    </div>
+    <div class="note tip" style="margin-top:12px"><span class="ic">i</span><div>Updating later? Download the new ZIP, replace the folder, then click the circular <b>Reload</b> arrow on the utility’s card in <code>chrome://extensions</code>. Your settings and migration records stay in the browser.</div></div>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>3</b></div>
+</section>
+
+<!-- ================= 4. CONNECT + PERSONALIZE ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>Get set up</span></div>
+  <div class="body">
+    <span class="kicker"><span class="step-no">3</span> Connect</span>
+    <h2 class="title">Connect ScalePad CS</h2>
+    <p class="lede">The first time the panel opens, it offers to show just the tools you use. Then connect your ScalePad account in Settings (the gear at the bottom of the side rail).</p>
+
+    <div class="grid2" style="margin-top:16px;grid-template-columns:2.55in 2.55in;justify-content:space-between">
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/wizardsources.png" alt="Make it yours: Where are you coming from?"></div></div>
+        <p class="cap">Make it yours: tick <b>MyITProcess</b></p>
+      </div>
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/settings.png" alt="Settings"></div></div>
+        <p class="cap">Settings: paste the key, then <b>Save &amp; Test</b></p>
+      </div>
+    </div>
+
+    <div class="grid2" style="margin-top:14px">
+      <ol class="steps">
+        <li><b>Personalize (optional)</b>Choose <b>Move from another platform</b> and tick <b>MyITProcess</b>, or click <b>Skip, show everything</b>. Change it any time in <b>Settings › Personalize</b>.</li>
+        <li><b>Paste your ScalePad API key</b>Click <span class="ui">Save &amp; Test</span>. A green tick confirms the connection.</li>
+        <li><b>Choose the default assigned user</b>Used when a MyITProcess person has no matching ScalePad user.</li>
+      </ol>
+      <div>
+        <div class="note good"><span class="ic">✓</span><div><b>Owners carry across.</b> MyITProcess people are matched to ScalePad users by full name. Each client’s vCIO becomes the owner of its initiatives.</div></div>
+        <div class="note tip"><span class="ic">i</span><div>The API key stays in this browser profile and is only ever sent to <b>api.scalepad.com</b>. Your MyITProcess password is never seen or stored.</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>4</b></div>
+</section>
+
+<!-- ================= 5. OPEN MYITPROCESS ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>Migrate</span></div>
+  <div class="body">
+    <span class="kicker"><span class="step-no">4</span> Open</span>
+    <h2 class="title">Open MyITProcess in the panel</h2>
+    <p class="lede">Sign in to MyITProcess at <b>new.live.myitprocess.com</b> in the current tab. Any page works. The panel spots it straight away and marks it <b>Detected</b>.</p>
+
+    <div class="grid2" style="margin-top:16px;grid-template-columns:2.55in 2.55in;justify-content:space-between">
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/home.png" alt="Home screen with MyITProcess detected"></div></div>
+        <p class="cap">Home: MyITProcess is detected from the open tab</p>
+      </div>
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/source.png" alt="MyITProcess page in the panel"></div></div>
+        <p class="cap">The MyITProcess page: guide, help and two steps</p>
+      </div>
+    </div>
+
+    <ol class="steps" style="margin-top:18px">
+      <li><b>Click MyITProcess</b>On the home screen or in the side rail. MyITProcess needs no extra page permission.</li>
+      <li><b>The ? button opens help</b>Every guide for this migration: steps, answer mapping, what to expect and fixes. Searchable.</li>
+      <li><b>The guide card tracks your progress</b>It starts minimized. Open it for the four steps, and tick each one off with <span class="ui">✓ Mark done</span>.</li>
+    </ol>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>5</b></div>
+</section>
+
+<!-- ================= 6. TEMPLATES ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>Migrate</span></div>
+  <div class="body">
+    <span class="kicker"><span class="step-no">5</span> Templates</span>
+    <h2 class="title">Create your review templates</h2>
+    <p class="lede">Step 1 finds your MyITProcess review templates, the sets of standards sections a review uses, and turns each into a ScalePad CS assessment template.</p>
+
+    <div class="split rev" style="margin-top:16px">
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/mitptemplates.png" alt="Step 1: review templates"></div></div>
+        <p class="cap">Step 1: tick templates, then Create</p>
+      </div>
+      <div>
+        <ol class="steps">
+          <li><b>Open Step 1</b>Templates load automatically. Each shows its categories and question count.</li>
+          <li><b>Preview, then tick</b><span class="ui">Preview categories and weights</span> shows exactly what will be built. Tick the ones you want.</li>
+          <li><b>Click Create</b>The button counts your picks, for example <span class="ui">Create 1 Template</span>.</li>
+        </ol>
+        <div class="card" style="margin-top:16px">
+          <h4>What to expect</h4>
+          <ul class="ticks">
+            <li>Template names start with <b>MyITProcess:</b> and list the standards sections, the year and the question count, so they’re easy to find in ScalePad CS.</li>
+            <li>Questions are weighted equally. Answers use the vCIO alignment rating.</li>
+            <li>Templates already in ScalePad CS are marked and skipped.</li>
+            <li>Missed one? Step 2 creates any template an assessment needs as it goes.</li>
+          </ul>
+        </div>
+        <div class="note tip" style="margin-top:12px"><span class="ic">i</span><div>Create templates before migrating client data. Step 2 shows a reminder until you do.</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>6</b></div>
+</section>
+
+<!-- ================= 7. MATCH CLIENTS ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>Migrate</span></div>
+  <div class="body">
+    <span class="kicker"><span class="step-no">6</span> Clients</span>
+    <h2 class="title">Match clients and choose what to bring</h2>
+    <p class="lede">Step 2 loads your MyITProcess clients by itself and pairs each with the ScalePad CS client of the same name.</p>
+
+    <div class="grid2" style="margin-top:16px;grid-template-columns:2.55in 2.55in;justify-content:space-between">
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/clientsmitp.png" alt="Step 2: client matching"></div></div>
+        <p class="cap">Needs match · Matched · Skipped</p>
+      </div>
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/mitpfilters.png" alt="Filters" style="object-position:bottom"></div></div>
+        <p class="cap">Filters narrow the list</p>
+      </div>
+    </div>
+
+    <div class="grid2" style="margin-top:16px">
+      <ol class="steps">
+        <li><b>Fix anything in Needs match</b>Search ScalePad CS clients in that row and click the right one, or choose <b>Skip — don’t migrate</b>. Use <b>Change</b> to correct an automatic match. Choices are remembered.</li>
+        <li><b>Tick Assessments and/or Roadmap</b>For each client, or use <b>Select all</b>.</li>
+        <li><b>Filter the list</b><b>Last review</b> (3, 6, 12 months, 2 years…), <b>Roadmap</b>, <b>Strategic Advisor</b> and <b>Include incomplete</b>.</li>
+      </ol>
+      <div>
+        <div class="card">
+          <h4>Which reviews come across</h4>
+          <p style="font-size:9.5pt"><b>Latest review</b> brings only the client’s newest review. Choose a month range, or All, to bring more.</p>
+        </div>
+        <div class="note warn" style="margin-top:10px"><span class="ic">!</span><div><b>Ready to migrate</b> only shows clients whose roadmap has been counted. Click <span class="ui">Count roadmap items</span> first, or MyITProcess clients won’t appear.</div></div>
+        <div class="note warn"><span class="ic">!</span><div>Reviews that were never started don’t come across, even with Include incomplete.</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>7</b></div>
+</section>
+
+<!-- ================= 8. DRY RUN + MIGRATE ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>Migrate</span></div>
+  <div class="body">
+    <span class="kicker"><span class="step-no">7</span> Migrate</span>
+    <h2 class="title">Dry run, then migrate</h2>
+    <p class="lede">The bar at the bottom of the panel counts what you’ve picked. Always start with a dry run: it makes the same reads as a real run but writes nothing.</p>
+
+    <div class="split rev" style="margin-top:16px">
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/results.png" alt="Run complete"></div></div>
+        <p class="cap">The run summary</p>
+      </div>
+      <div>
+        <ol class="steps">
+          <li><b>Click Dry run</b>See per client how many items would be <b>created</b>, <b>updated</b> or <b>skipped</b> as already migrated, plus any initiative templates it would create. Export it as CSV to check.</li>
+          <li><b>Click Migrate</b>Your selection is kept, so <span class="ui">Migrate 8 Clients</span> follows straight on. Each client shows its progress.</li>
+          <li><b>Read the summary</b>Then open a client in ScalePad CS to see its assessments and roadmap.</li>
+        </ol>
+        <div class="card" style="margin-top:16px">
+          <h4>Reading the summary</h4>
+          <div class="legend">
+            <div><span><span class="pill ok">Migrated</span></span><span>Initiatives and assessments created or updated.</span></div>
+            <div><span><span class="pill look">Worth a look</span></span><span>Copied, but check it, such as answers with no matching question.</span></div>
+            <div><span><span class="pill auto">Handled automatically</span></span><span>Small fixes made for you, like trimming long text or moving old dates into range.</span></div>
+            <div><span><span class="pill fail">Failed</span></span><span>Not written, with the reason. See page 10.</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>8</b></div>
+</section>
+
+<!-- ================= 9. REFERENCE: MAPPING ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>Reference</span></div>
+  <div class="body">
+    <span class="kicker">Reference</span>
+    <h2 class="title">How MyITProcess data maps</h2>
+    <p class="lede">What each MyITProcess record becomes in ScalePad CS, so you know what to expect before you run.</p>
+
+    <div class="grid2 compact" style="margin-top:14px">
+      <div class="card">
+        <h3>Answers</h3>
+        <table class="map">
+          <thead><tr><th>MyITProcess</th><th></th><th>ScalePad CS</th></tr></thead>
+          <tbody>
+            <tr><td>Aligned</td><td class="arrow-cell">→</td><td>Satisfactory</td></tr>
+            <tr><td>Marginal</td><td class="arrow-cell">→</td><td>Needs attention</td></tr>
+            <tr><td>Vulnerable</td><td class="arrow-cell">→</td><td>At risk</td></tr>
+            <tr><td>N/A</td><td class="arrow-cell">→</td><td>Not applicable</td></tr>
+            <tr><td>Engineer Yes*</td><td class="arrow-cell">→</td><td>Satisfactory</td></tr>
+            <tr><td>Engineer No*</td><td class="arrow-cell">→</td><td>At risk</td></tr>
+          </tbody>
+        </table>
+        <p style="margin-top:8px;font-size:9pt;color:var(--ink-2)">* Used when a question has no vCIO rating. Engineer and vCIO comments are kept as internal notes on each answer.</p>
+      </div>
+      <div class="card">
+        <h3>Strategy recommendations</h3>
+        <table class="map">
+          <tbody>
+            <tr><td>Recommendation</td><td>An initiative on the client’s roadmap</td></tr>
+            <tr><td>Budget</td><td>A one-time cost, or a recurring cost when it repeats (quarterly and semi-annual become monthly)</td></tr>
+            <tr><td>Budget month</td><td>The schedule; no month leaves it unscheduled</td></tr>
+            <tr><td>vCIO</td><td>The initiative owner</td></tr>
+            <tr><td>Linked findings</td><td>Assessment questions linked to the initiative</td></tr>
+            <tr><td>Type, hours, responsible party</td><td>Kept in the initiative summary</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="grid2 compact" style="margin-top:12px">
+      <div class="card">
+        <h3>Left behind</h3>
+        <ul class="ticks">
+          <li>Archived recommendations (backlog ones are included).</li>
+          <li>Reviews that were never started.</li>
+        </ul>
+        <h3 style="margin-top:14px">Trimmed to fit</h3>
+        <ul class="ticks">
+          <li>Titles to 200 characters, comments to 1,000.</li>
+          <li>Dates older than ScalePad CS accepts move to the earliest quarter it allows.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Running it again</h3>
+        <ul class="ticks">
+          <li>Items already migrated are skipped, so later edits in MyITProcess don’t come across. Only problem items and still-open reviews are redone.</li>
+          <li>If this browser has no record of a migration, an initiative with the same name on the client is updated instead of duplicated, including one someone created by hand.</li>
+          <li>Moving to another computer? <b>Settings › Backup › Export backup</b>, then Import on the other one.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>9</b></div>
+</section>
+
+<!-- ================= 10. HELP + TROUBLESHOOTING ================= -->
+<section class="page">
+  <div class="band"></div>
+  <div class="run"><img src="assets/scalepad-logo.svg" alt="ScalePad"><span>Reference</span></div>
+  <div class="body">
+    <span class="kicker">Help</span>
+    <h2 class="title">Help, fixes and clean up</h2>
+    <p class="lede">Answers are built into the panel. The ? button opens every guide for MyITProcess, and the clipboard at the top lists anything that needs attention.</p>
+
+    <div class="split rev" style="margin-top:16px">
+      <div>
+        <div class="screen"><div class="clip"><img src="shots/mitphelp.png" alt="Help drawer"></div></div>
+        <p class="cap">The ? help drawer for MyITProcess</p>
+      </div>
+      <div>
+        <table class="map card" style="padding:4px 6px">
+          <thead><tr><th>If you see</th><th>Do this</th></tr></thead>
+          <tbody>
+            <tr><td>“Open MyITProcess in this tab first”</td><td>Switch to a tab where you’re signed in to MyITProcess, then try again.</td></tr>
+            <tr><td>“Your session needs refreshing”</td><td>Reload the MyITProcess tab, then try again.</td></tr>
+            <tr><td>A client isn’t matched</td><td>Search for it in the client’s row and click it, or choose Skip. Your choice is remembered.</td></tr>
+            <tr><td>Ready to migrate shows no clients</td><td>Click <b>Count roadmap items</b> first.</td></tr>
+            <tr><td>Answers without a matching question</td><td>The template changed since the review. The unmatched answers are listed in the assessment’s notes.</td></tr>
+            <tr><td>Something failed</td><td>Open <b>Migration issues</b> (the clipboard), fix the cause, clear your client selection and click <b>Retry N Clients</b>.</td></tr>
+          </tbody>
+        </table>
+        <div class="note warn" style="margin-top:12px"><span class="ic">!</span><div><b>Undo a test run</b> with the <b>Client clean up</b> utility: pick the client and record types, <b>Preview Counts</b>, then confirm. Deletion is permanent.</div></div>
+      </div>
+    </div>
+  </div>
+  <div class="foot-run"><span>ScalePad Migration Utility · MyITProcess guide</span><b>10</b></div>
+</section>
+
+<!-- ================= 11. BACK COVER ================= -->
+<section class="page back">
+  <img class="bg" src="assets/cover-back.jpg" alt="">
+  <div class="inner">
+    <img src="assets/scalepad-logo-white.svg" alt="ScalePad" style="width:1.6in">
+    <h2>Your MyITProcess history, now in ScalePad CS</h2>
+    <p>Review templates, assessments and roadmaps in one place, ready for your next business review.</p>
+    <div class="links">
+      <div><b>Project and updates</b><span>github.com/tulsie-narine/ScalePad-Migration-Utility</span></div>
+      <div><b>Full documentation</b><span>README in the project, plus the ? guides in the panel</span></div>
+      <div><b>Other sources</b><span>Propel Your MSP, Strategy Overview, Vanta and Drata follow the same flow</span></div>
+    </div>
+    <div class="end">
+      <small>ScalePad Migration Utility 1.11 · MyITProcess guide · December 2026</small>
+      <small>scalepad.com</small>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>
