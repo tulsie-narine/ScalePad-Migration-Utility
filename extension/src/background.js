@@ -2402,7 +2402,8 @@ async function tenantReplayAnswers(detail, a, newId, repairing) {
  * Migrate one client. payload: { src:{id,name}, dst:{id,name}, objects:{initiatives,goals,notes,assessments,…}, primaryUserId }
  * Returns per-type counts, warnings, and errors. Never re-creates anything already in the ledger.
  */
-async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }) {
+const tenantProductCache = new Map();
+async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, options = {} }) {
   const ledger = await tenantLedger();
   const out = { counts: {}, warnings: [], errors: [] };
   const { [TENANT_SOURCE_KEY]: sourceKey } = await chrome.storage.session.get(TENANT_SOURCE_KEY);
@@ -2451,6 +2452,57 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
   // Account-level ids (tags, statuses, meeting types, templates) from the run's account setup step.
   const { [TENANT_MAPS_KEY]: maps = {} } = sameTenant ? {} : await chrome.storage.session.get(TENANT_MAPS_KEY);
   const mapId = (kind, id) => (!id ? null : sameTenant ? id : maps[kind]?.[id] || null);
+  // Source product (catalog item) -> destination product with the same SKU. Catalogs are synced from the PSA in each tenant, so ids differ but SKUs match.
+  const unwrap = (r) => (r && (r.product || r.data || r)) || null;
+  const destProduct = async (srcProductId) => {
+    if (!srcProductId) return null;
+    if (sameTenant) return { id: srcProductId };
+    if (tenantProductCache.has(srcProductId)) return tenantProductCache.get(srcProductId);
+    let found = null;
+    try {
+      const sp = unwrap(await tenantFetch('source', '/cs/v1/products/' + encodeURIComponent(srcProductId)));
+      const sku = sp?.source_product_identifier;
+      if (sku) {
+        let q = '/cs/v1/products?filter%5Bsource_product_identifier%5D=eq%3A' + encodeURIComponent(sku);
+        if (sp.source_system) q += '&filter%5Bsource_system%5D=eq%3A' + encodeURIComponent(sp.source_system);
+        const list = await tenantFetch('dest', q);
+        const rows = list?.data || list?.products || [];
+        const hit = rows.find((r) => r.source_product_identifier === sku) || rows[0];
+        if (hit) found = { id: hit.id, sku, name: hit.name };
+        else found = { missing: true, sku, name: sp.name };
+      } else found = { missing: true, sku: null, name: sp?.name };
+    } catch (error) { found = { missing: true, sku: null, error: error.message }; }
+    tenantProductCache.set(srcProductId, found);
+    return found;
+  };
+  // After the budget lines are written, re-apply each line's product by SKU through the unified items endpoint.
+  const reapplyProducts = async (srcInitId, dstInitId, label) => {
+    const srcItems = (await tenantFetch('source', '/cs/v1/initiatives/' + srcInitId + '/items').catch(() => null))?.data || [];
+    const withProduct = srcItems.filter((i) => i.product_id);
+    if (!withProduct.length) return;
+    const dstItems = (await tenantFetch('dest', '/cs/v1/initiatives/' + dstInitId + '/items').catch(() => null))?.data || [];
+    if (!dstItems.length) return;
+    const sig = (i) => [String(i.label || '').trim().toLowerCase(), Number(i.cost_subunits ?? 0), !!i.is_recurring].join('|');
+    const pool = new Map();
+    for (const i of withProduct) { const k = sig(i); pool.set(k, [...(pool.get(k) || []), i]); }
+    let applied = 0; const missing = new Set();
+    const items = [];
+    for (const di of dstItems) {
+      const { created_at, updated_at, product, ...rest } = di;
+      const list = pool.get(sig(di));
+      const si = list?.shift();
+      if (si && !di.product_id) {
+        const p = await destProduct(si.product_id);
+        if (p?.id) { rest.product_id = p.id; applied++; }
+        else missing.add(p?.sku || p?.name || si.product_id);
+      }
+      if (!Array.isArray(rest.assigned_hardware_keys)) rest.assigned_hardware_keys = [];
+      items.push(rest);
+    }
+    if (applied) await tenantFetch('dest', '/cs/v1/initiatives/' + dstInitId + '/items', { method: 'PUT', body: { items } });
+    if (applied) bump('budget products', 'created');
+    if (missing.size) out.warnings.push(label + ' — product SKU not found in the destination catalog: ' + [...missing].join(', ') + ' (line left as "No product").');
+  };
 
   if (objects.initiatives) tenantPhase('Copying initiatives');
   if (objects.initiatives) {
@@ -2476,6 +2528,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
         else if (it.target_start_date && it.target_end_date) await put('Schedule', '/schedule', clampSchedule({ target_start_date: it.target_start_date, target_end_date: it.target_end_date, target_precision: it.target_precision || 'Month' }).body);
         if (it.budget?.line_items?.length) await put('Budget', '/budget', { budget_line_items: cleanLines(it.budget.line_items) });
         if (it.budget?.recurring_line_items?.length) await put('Recurring', '/recurring', { recurring_line_items: cleanLines(it.budget.recurring_line_items) });
+        if (it.budget?.line_items?.length || it.budget?.recurring_line_items?.length) await attempt(w, 'Budget products (by SKU)', () => reapplyProducts(it.id, id, 'Budget'));
         const owner = resolveUser(it.assigned_user_id || it.assigned_user?.id || d.assigned_user_id || d.assigned_user?.id || null,
           it.assigned_user?.email || d.assigned_user?.email || null, "Owner", it.name);
         if (owner) await put('Owner', '/assigned-user', { assigned_user_id: owner });
@@ -2568,7 +2621,10 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
       if (ledger[lk]) { bump('meetings', 'skipped'); continue; }
       try {
         const x = (await tenantFetch('source', '/cs/v1/meetings/' + m.id))?.meeting || m;
-        const owner = x.owned_by?.id || x.owned_by?.email ? (mapUserQuiet(x.owned_by.id, x.owned_by.email) || primaryUserId) : null;
+        const ob = x.owned_by;
+        const obId = typeof ob === 'string' ? ob : ob?.id;
+        const obEmail = typeof ob === 'object' ? ob?.email : null;
+        const owner = obId || obEmail ? (mapUserQuiet(obId, obEmail) || primaryUserId) : null;
         const body = {
           client_key: { id: dst.id }, title: x.title || 'Meeting', type: mapId('meetingTypes', x.meeting_type?.meeting_type_id),
           starts_at: x.starts_at || null, ends_at: x.ends_at || null, agenda_json: x.agenda_json || null,
@@ -2591,16 +2647,41 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
             return tenantFetch('dest', '/cs/v2/meetings', { method: 'POST', body: rest });
           }
         };
+        let contactsToAdd = [];
         try { created = await post(body); }
         catch (error) {
           if (!body.contact_attendee_keys.length || !/-> (400|404|422)/.test(error.message)) throw error;
-          // Contacts come from each tenant's PSA; when one isn't in the destination, keep the meeting without them.
+          // One unknown contact must not drop everyone: create without contacts, then add each one on its own.
           created = await post({ ...body, contact_attendee_keys: [] });
-          out.warnings.push('Meeting "' + body.title + '" — client contacts not found in the destination; attendees left off.');
+          contactsToAdd = body.contact_attendee_keys;
         }
         await record(lk, created.id);
         createdMeetings.push([m.id, created.id]);
-        if (x.is_complete) await attempt(out.warnings, 'Meeting "' + body.title + '" complete', () => tenantFetch('dest', '/cs/v1/meetings/' + created.id + '/completion-status', { method: 'PUT', body: { is_completed: true } }));
+        const mp = '/cs/v1/meetings/' + created.id;
+        const emailOf = (k) => String(k.email || '').toLowerCase();
+        // Verify what the destination stored and add any contact that did not land.
+        if (!contactsToAdd.length && body.contact_attendee_keys.length) {
+          const got = (await tenantFetch('dest', mp).catch(() => null))?.meeting?.contact_attendees || [];
+          const have = new Set(got.map((c) => String(c.email || '').toLowerCase()).filter(Boolean));
+          contactsToAdd = sameTenant ? [] : body.contact_attendee_keys.filter((k) => !have.has(emailOf(k)));
+        }
+        const unresolved = [];
+        for (const k of contactsToAdd) {
+          try { await tenantFetch('dest', mp + '/attendees/contacts', { method: 'POST', body: { contact_keys: [k] } }); }
+          catch { unresolved.push(k.email || k.id); }
+        }
+        if (unresolved.length) out.warnings.push('Meeting "' + body.title + '" — attendees not found among the destination client\'s contacts: ' + unresolved.join(', ') + '.');
+        if (x.is_complete) {
+          const setDone = () => tenantFetch('dest', mp + '/completion-status', { method: 'PUT', body: { is_completed: true } });
+          await attempt(out.warnings, 'Meeting "' + body.title + '" complete', setDone);
+          const stuck = (await tenantFetch('dest', mp).catch(() => null))?.meeting;
+          if (stuck && stuck.is_complete === false) {
+            await sleep(400);
+            await attempt(out.warnings, 'Meeting "' + body.title + '" complete (retry)', setDone);
+            const again = (await tenantFetch('dest', mp).catch(() => null))?.meeting;
+            if (again && again.is_complete === false) out.warnings.push('Meeting "' + body.title + '" — could not be marked Completed in the destination.');
+          }
+        }
         bump('meetings', 'created');
       } catch (error) { bump('meetings', 'failed'); out.errors.push('Meeting "' + (m.title || m.id) + '": ' + error.message); }
       await sleep(120);
@@ -2651,14 +2732,20 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
 
   if (objects.agreements) tenantPhase('Copying agreements');
   if (objects.agreements) {
-    let synced = 0;
+    let synced = 0; let destAgreementNames = null;
+    const srcListDest = async (path) => { try { return await tenantPages('dest', path); } catch { return []; } };
     for (const a of await srcList('/cs/v1/agreements?' + clientFilter, 'Agreements')) {
       // PSA-synced agreements arrive through the destination's own PSA sync; only manual ones are copied.
-      if (a.source && a.source !== 'Manual') { synced++; continue; }
+      const looksSynced = (r) => (r.source && r.source !== 'Manual') || !!(r.external_id || r.last_synced_at || r.parent_agreement_external_id);
+      if (options.skipSyncedAgreements !== false && looksSynced(a)) { synced++; continue; }
       const lk = dst.id + '|agreement|' + a.id;
       if (ledger[lk]) { bump('agreements', 'skipped'); continue; }
       try {
         const x = (await tenantFetch('source', '/cs/v1/agreements/' + a.id))?.agreement || a;
+        if (options.skipSyncedAgreements !== false && looksSynced(x)) { synced++; continue; }
+        // Duplicate guard: an agreement with the same name already on the destination client is left alone.
+        if (!destAgreementNames) destAgreementNames = new Set((await srcListDest('/cs/v1/agreements?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(dst.id))).map((r) => String(r.name || r.title || '').trim().toLowerCase()));
+        if (destAgreementNames.has(String(x.name || '').trim().toLowerCase())) { bump('agreements', 'skipped'); out.warnings.push('Agreement "' + x.name + '" — already exists on the destination client; not duplicated.'); continue; }
         // ScalePad requires billing cost = per-seat cost x seats whenever both are given.
         const perSeat = x.billing_per_seat_cost_subunits ?? null;
         const seats = x.billing_number_of_seats ?? null;
@@ -2693,7 +2780,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap }
       } catch (error) { bump('agreements', 'failed'); out.errors.push('Agreement "' + (a.name || a.id) + '": ' + error.message); }
       await sleep(120);
     }
-    if (synced) out.warnings.push(synced + ' PSA-synced agreement(s) skipped: they come from the destination\'s own PSA sync.');
+    if (synced) out.warnings.push(synced + ' PSA-synced agreement(s) skipped: they come from the destination\'s own PSA sync (Settings: "Skip PSA-synced agreements").');
   }
 
   if (objects.deliverables) tenantPhase('Copying deliverables');

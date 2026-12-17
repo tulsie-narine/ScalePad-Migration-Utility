@@ -2430,7 +2430,7 @@ function tenantState() {
   if (!state.tenant) {
     state.tenant = {
       status: null, clients: null, loading: false, error: null, search: '', limit: 40,
-      mapping: {}, selected: new Set(), objects: new Set(Object.keys(TENANT_OBJECTS)), account: new Set(Object.keys(TENANT_ACCOUNT)), ownerId: state.config?.evaluateUserId || null,
+      mapping: {}, skipSyncedAgreements: true, selected: new Set(), objects: new Set(Object.keys(TENANT_OBJECTS)), account: new Set(Object.keys(TENANT_ACCOUNT)), ownerId: state.config?.evaluateUserId || null,
       users: null, usersLoading: false, usersError: null, usersAll: false,
       run: { running: false, items: [], done: 0, phase: '' },
       screen: 'main', stack: [], scroll: {}, names: { source: null, dest: null }, ownersTab: 'unmatched', ownerSearch: '', destSearch: '', pendingSelect: null,
@@ -2681,6 +2681,17 @@ function renderTenantMain() {
           rerenderTenant();
         } }, allShownOn ? 'Clear' : 'Select matched') : '')),
     clientSeg,
+    rows.length ? h('div', { class: 'list-head', style: 'margin-top:6px' },
+      h('span', { class: 'field-help', text: 'Set desired action for the ' + rows.length + ' client' + (rows.length === 1 ? '' : 's') + ' shown:' }),
+      h('span', {},
+        h('button', { class: 'link-btn', type: 'button', title: 'Mark every listed client “Don’t migrate”', onclick: () => {
+          for (const c of rows) { t.mapping[c.id] = ''; t.selected.delete(c.id); }
+          showToast(rows.length + ' client' + (rows.length === 1 ? '' : 's') + ' set to Don’t migrate.'); rerenderTenant();
+        } }, 'Don’t migrate'), ' · ',
+        h('button', { class: 'link-btn', type: 'button', title: 'Remove manual choices and go back to name matching', onclick: () => {
+          for (const c of rows) delete t.mapping[c.id];
+          showToast('Back to name matching for ' + rows.length + ' client' + (rows.length === 1 ? '' : 's') + '.'); rerenderTenant();
+        } }, 'Match by name'))) : '',
     searchBox(t.search, 'Search clients', (v) => { t.search = v; t.limit = 40; rerenderTenant(); }, 'tenant-clients'),
     list,
     h('button', { class: 'link-btn', type: 'button', style: 'margin-top:14px', onclick: async () => {
@@ -2731,7 +2742,13 @@ function renderTenantSettings() {
     h('section', { class: 'settings-group' },
       h('div', { class: 'list-head', style: 'margin-top:0' }, h('h2', { text: 'Client data' }), allToggle(TENANT_OBJECTS, t.objects)),
       chips(TENANT_OBJECTS, t.objects),
-      h('p', { class: 'field-help', text: 'PSA-synced agreements, contacts, hardware and tickets come from the destination’s own integrations, so they aren’t copied. Deliverables are rebuilt from their template.' })),
+      (() => {
+        const box = h('input', { type: 'checkbox' });
+        box.checked = t.skipSyncedAgreements !== false;
+        box.addEventListener('change', () => { t.skipSyncedAgreements = box.checked; rerenderTenant(); });
+        return h('label', { class: 'toggle-chip', style: 'margin-top:8px' }, box, 'Skip PSA-synced agreements (migrate manual ones only)');
+      })(),
+      h('p', { class: 'field-help', text: 'Synced agreements already arrive through the destination’s own PSA integration, so copying them would create duplicates. Manually entered agreements are still migrated. Contacts, hardware and tickets also come from the destination’s integrations. Deliverables are rebuilt from their template.' })),
     cross ? h('section', { class: 'settings-group' }, h('h2', { text: 'Owners' }),
       navRow({ iconName: 'users', title: 'Owner matching', sub: 'Fallback owner: ' + (tenantFallbackName() || 'not chosen'), subTone: tenantFallbackName() ? null : 'is-warn', onClick: () => tenantGo('owners') }))
       : h('section', { class: 'settings-group' }, h('h2', { text: 'Default assigned user' }), tenantFallbackSelect(),
@@ -3046,7 +3063,7 @@ async function runTenantMigration() {
     if (t.objects.has('goals') && t.objects.has('initiatives')) parts.push('linkGoals');
     for (const part of parts) {
       const res = await send({ type: 'TENANT_MIGRATE_CLIENT', payload: {
-        src: item.src, dst: item.dst, objects: { [part]: true }, primaryUserId: t.ownerId, userMap: tenantUserMap(),
+        src: item.src, dst: item.dst, objects: { [part]: true }, primaryUserId: t.ownerId, userMap: tenantUserMap(), options: { skipSyncedAgreements: t.skipSyncedAgreements !== false },
       } });
       if (res.ok) {
         for (const [k, c] of Object.entries(res.data.counts || {})) {
