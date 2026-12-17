@@ -72,6 +72,17 @@
       }
       return meetings;
     };
+    // The full Report Builder template list is large (LCI hands it over through a signed download),
+    // so it is fetched once per page load and kept for 15 minutes.
+    const reportBuilderAll = async (fresh) => {
+      const cache = window.__lciReportBuilder;
+      if (!fresh && cache && Date.now() - cache.at < 15 * 60000) return cache.data;
+      let r = await call('tenant/' + T + '/reportBuilder?fetchAllProps=yes');
+      if (r && r.s3_key && !r.templates) r = await (await fetch(r.s3_key)).json();
+      const all = r?.templates || [];
+      window.__lciReportBuilder = { at: Date.now(), data: all };
+      return all;
+    };
     const pick = (o, keys) => { const out = {}; for (const k of keys) if (o && o[k] !== undefined) out[k] = o[k]; return out; };
 
     try {
@@ -109,6 +120,19 @@
 
       // Every recommendation template with what migrating it needs: description and recurring charges.
       // LCI serves the account's templates under any company id.
+      // Report Builder templates for the pick list: name, section count and how many clients use each.
+      if (args.mode === 'reportTemplates') {
+        const all = await reportBuilderAll(!!args.fresh);
+        return {
+          ok: true,
+          templates: all.map((t) => {
+            const clients = new Set();
+            for (const c of t.report_components || []) for (const k of Object.keys(c.properties || {})) clients.add(k);
+            return { template_id: t.template_id, name: t.template_moniker || 'Untitled template', sections: (t.report_components || []).length, clients: clients.size };
+          }),
+        };
+      }
+
       if (args.mode === 'recTemplates') {
         if (!args.companyId) return { ok: false, error: 'Load clients first: Lifecycle Insights lists templates through a client.' };
         const r = await op('tenant/' + T + '/company/' + args.companyId + '/projecttemplate/0', 'get_tenant_templates', { project: { tenant_company_project_id: 0 } });
@@ -226,16 +250,10 @@
           return full;
         });
         await job('deliverables', async () => {
-          // The full template list is large (LCI hands it over through a signed download), so it is
-          // fetched once per page load and kept for the run.
-          const cache = window.__lciReportBuilder;
-          let all = cache && Date.now() - cache.at < 15 * 60000 ? cache.data : null;
-          if (!all) {
-            let r = await call('tenant/' + T + '/reportBuilder?fetchAllProps=yes');
-            if (r && r.s3_key && !r.templates) r = await (await fetch(r.s3_key)).json();
-            all = r?.templates || [];
-            window.__lciReportBuilder = { at: Date.now(), data: all };
-          }
+          // Only the templates picked in Migration settings (none picked → no deliverables).
+          const picked = new Set((args.reportTemplateIds || []).map(String));
+          if (!picked.size) return [];
+          const all = (await reportBuilderAll()).filter((t) => picked.has(String(t.template_id)));
           const key = String(C);
           return all.map((t) => ({
             template_id: t.template_id, name: t.template_moniker,

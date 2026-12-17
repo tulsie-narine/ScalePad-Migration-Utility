@@ -294,7 +294,7 @@ Choose **Migrate** on the Lifecycle Insights screen to create a client's Lifecyc
 | Contracts | Agreements (manual) | Name, vendor, cost, billing cycle, start / end, auto-renew. |
 | Asset type lifecycle | Client hardware settings | Matched by type name. Months become whole years (1–9); replacement cost carried. |
 | Assessment events | Assessments | The template is created from the event (one criterion per LCI choice, same labels), then answers, public / private comments and a summary with the LCI score. Weights are spread evenly. |
-| Report Builder | Deliverables | For each Report Builder template the client has: the client's written sections (e.g. the agenda) become Custom rich-text sections; assessment, contracts, roadmap, assets, M365, tickets and SmileBack become ScalePad CS data sections when the client has them. |
+| Report Builder | Deliverables | For each Report Builder template picked in Migration settings that the client uses: the client's written sections (e.g. the agenda) become Custom rich-text sections; assessment, contracts, roadmap, assets, M365, tickets and SmileBack become ScalePad CS data sections when the client has them. |
 
 Every record is written to a ledger (`lciMigrationLedger`, included in **Settings › Backup**) right after it is created, so a re-run skips it. After wiping a client in ScalePad CS, click **Forget migrated records** for that client before migrating it again.
 

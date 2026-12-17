@@ -4,6 +4,7 @@
 // Destination clients are picked by hand (auto-matched by name), so a sandbox account works too.
 
 const LCIM_PAIRS_KEY = 'lciMigratePairs';
+const LCIM_REPORTS_KEY = 'lciReportTemplatePicks'; // Report Builder template ids to rebuild as deliverables
 const LCIM_TYPES = [
   { id: 'initiatives', label: 'Recommendations → initiatives' },
   { id: 'meetings', label: 'Business reviews + notes → meetings' },
@@ -106,7 +107,7 @@ async function lcimStart() {
     const lciId = String(job.mapping.lci_tenant_company_id);
     m.run.current = job.mapping.lci_display_name + ': reading Lifecycle Insights…';
     rerenderLcir();
-    const read = await lcirReadLci({ mode: 'migrate', companyId: job.mapping.lci_tenant_company_id, types });
+    const read = await lcirReadLci({ mode: 'migrate', companyId: job.mapping.lci_tenant_company_id, types, reportTemplateIds: lcimRbPicked().map((t) => String(t.template_id)) });
     if (!read.ok) { m.results[lciId] = { dest: job.dest, error: read.error }; m.run.done++; if (read.auth) break; continue; }
     m.run.current = job.mapping.lci_display_name + ': preparing rich text…';
     rerenderLcir();
@@ -139,6 +140,72 @@ async function lcimForget(lciId) {
   showToast(res.ok ? res.data + ' record(s) forgotten for ' + dest.name + '.' : (res.error || 'Could not clear the records.'));
   delete m.results[lciId];
   rerenderLcir();
+}
+
+// ----- Report Builder templates → deliverables: which ones (account-wide pick, remembered) -----
+
+function lcimRb() {
+  const m = lcimState();
+  if (!m.rb) {
+    m.rb = { list: null, loading: false, error: null, selected: new Set(), loadedPicks: false };
+    chrome.storage.local.get(LCIM_REPORTS_KEY).then((r) => {
+      for (const id of r[LCIM_REPORTS_KEY] || []) m.rb.selected.add(String(id));
+      m.rb.loadedPicks = true; rerenderLcir();
+    }).catch(() => { m.rb.loadedPicks = true; });
+  }
+  return m.rb;
+}
+const lcimRbSave = () => chrome.storage.local.set({ [LCIM_REPORTS_KEY]: [...lcimRb().selected] }).catch(() => {});
+
+/** Picked templates that still exist in Lifecycle Insights (all picks until the list is loaded). */
+function lcimRbPicked() {
+  const rb = lcimRb();
+  return rb.list ? rb.list.filter((t) => rb.selected.has(String(t.template_id))) : [...rb.selected].map((id) => ({ template_id: id }));
+}
+
+async function lcimLoadReportTemplates(fresh) {
+  const rb = lcimRb();
+  const companyId = lcirState().setup?.mappings?.[0]?.lci_tenant_company_id;
+  rb.loading = true; rb.error = null; rerenderLcir();
+  const res = await lcirReadLci({ mode: 'reportTemplates', companyId, fresh: !!fresh });
+  rb.loading = false;
+  if (!res.ok) rb.error = res.error || 'Could not read the Lifecycle Insights Report Builder templates.';
+  else rb.list = (res.templates || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  rerenderLcir();
+}
+
+function renderLcimReportPicker(running) {
+  const rb = lcimRb();
+  const help = h('p', { class: 'field-help', text: 'Each template you pick becomes a deliverable for every selected client that uses it, built from the template\u2019s own sections. Pick none to skip deliverables.' });
+  if (!rb.list) {
+    if (!rb.loading && !rb.error) queueMicrotask(lcimLoadReportTemplates);
+    return [help,
+      rb.error ? h('div', { class: 'callout callout-warn', style: 'margin-top:10px' }, icon('alert'), h('div', { text: rb.error })) : '',
+      h('button', { class: 'btn btn-secondary btn-block', type: 'button', style: 'margin-top:10px', disabled: rb.loading, onclick: () => lcimLoadReportTemplates(true) },
+        icon('scan'), rb.loading ? 'Reading Report Builder templates…' : 'Load Report Builder templates')];
+  }
+  if (!rb.list.length) return [help, h('p', { class: 'muted small', text: 'No Report Builder templates in Lifecycle Insights.' })];
+  const row = (t) => {
+    const id = String(t.template_id);
+    const box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + t.name, disabled: running });
+    box.checked = rb.selected.has(id);
+    box.addEventListener('change', () => { box.checked ? rb.selected.add(id) : rb.selected.delete(id); lcimRbSave(); rerenderLcir(); });
+    const meta = t.sections + ' section' + (t.sections === 1 ? '' : 's') + ' \u00b7 ' + (t.clients ? t.clients + ' client' + (t.clients === 1 ? '' : 's') : 'no clients yet');
+    return h('label', { class: 'review-item q-item' + (box.checked ? ' is-selected' : '') },
+      h('div', { class: 'review-top' }, box, h('span', { class: 'review-main' }, h('strong', { text: t.name }), h('small', { text: meta }))));
+  };
+  return [help,
+    h('div', { class: 'list-head' },
+      h('span', { class: 'muted small', text: lcimRbPicked().length + ' of ' + rb.list.length + ' selected' }),
+      h('span', {},
+        h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
+          const allOn = rb.list.every((t) => rb.selected.has(String(t.template_id)));
+          for (const t of rb.list) allOn ? rb.selected.delete(String(t.template_id)) : rb.selected.add(String(t.template_id));
+          lcimRbSave(); rerenderLcir();
+        } }, rb.list.every((t) => rb.selected.has(String(t.template_id))) ? 'Clear all' : 'Select all'),
+        h('span', { class: 'muted small', text: ' \u00b7 ' }),
+        h('button', { class: 'link-btn', type: 'button', disabled: rb.loading || running, onclick: () => { rb.list = null; lcimLoadReportTemplates(true); } }, rb.loading ? 'Loading…' : 'Reload'))),
+    h('div', { class: 'q-list' }, ...rb.list.map(row))];
 }
 
 // ----- Recommendation templates → initiative templates (account-wide) -----
@@ -295,7 +362,7 @@ function renderLcimPanel() {
   const rt = lcimRt();
   out.push(h('div', { class: 'nav-list' },
     navRow({ iconName: 'gear', title: 'Migration settings',
-      sub: m.types.size + ' of ' + LCIM_TYPES.length + ' data types',
+      sub: m.types.size + ' of ' + LCIM_TYPES.length + ' data types' + (m.types.has('deliverables') ? ' \u00b7 ' + lcimRbPicked().length + ' report' + (lcimRbPicked().length === 1 ? '' : 's') : ''),
       subTone: m.types.size ? null : 'is-warn',
       onClick: () => lcimGo('settings') }),
     navRow({ iconName: 'layers', title: 'Recommendation templates',
@@ -447,8 +514,8 @@ function renderLcimSettings() {
         } }, allOn ? 'Clear all' : 'Select all')),
       h('div', { class: 'chip-grid' }, ...LCIM_TYPES.map(typeChip))),
     m.types.has('deliverables') ? h('section', { class: 'settings-group' },
-      h('h2', { text: 'Report Builder' }),
-      h('p', { class: 'field-help', text: 'Every Report Builder template the client has becomes a deliverable, built from the template\u2019s own sections.' })) : '',
+      h('h2', { text: 'Report Builder templates' }),
+      ...renderLcimReportPicker(running)) : '',
   ];
 }
 
