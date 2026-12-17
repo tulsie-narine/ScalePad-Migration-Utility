@@ -2967,10 +2967,26 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
         const dq = destAssessments[dA].get(String(q.title || '').trim().toLowerCase());
         if (dq) (byAssessment[dA] = byAssessment[dA] || []).push(dq);
       }
+      let linkFailed = false;
       for (const [dA, ids] of Object.entries(byAssessment)) {
-        await attempt(w, 'Assessment findings', () => tenantFetch('dest', '/cs/v1/assessments/' + dA + '/questions/initiative-link', { method: 'POST', body: { initiative_id: dInit, assessment_evaluation_question_ids: ids } }));
+        const ok = await attempt(w, 'Assessment findings', () => tenantFetch('dest', '/cs/v1/assessments/' + dA + '/questions/initiative-link', { method: 'POST', body: { initiative_id: dInit, assessment_evaluation_question_ids: ids } }));
+        if (!ok) linkFailed = true;
       }
-      await record(lk, dInit);
+      // The link route and this payload are correct, so a 404 here means one of the ids it names is no
+      // longer in the destination. Work out which, and say so instead of leaving a bare URL in the notes.
+      if (linkFailed) {
+        const gone = [];
+        if (!(await tenantFetch('dest', '/cs/v1/initiatives/' + dInit).catch(() => null))) gone.push('initiative (' + dInit + ')');
+        for (const dA of Object.keys(byAssessment)) {
+          if (!(await tenantFetch('dest', '/cs/v1/assessments/' + dA).catch(() => null))) gone.push('assessment (' + dA + ')');
+        }
+        if (gone.length) w.push('Assessment findings: the copied ' + gone.join(' and ') + ' is no longer in the destination, so its findings could not be linked');
+        // Seen on some clients: every id is present and on the right client, and the link is still
+        // refused. Nothing here can fix that, so say so rather than implying the mapping is wrong.
+        else w.push('Assessment findings: the destination refused the link even though the initiative and the assessment are both there, on the same client. Link these findings in the destination, or raise it with ScalePad support');
+      }
+      // Recorded only once the links land, so a re-run repairs them instead of skipping this initiative.
+      if (!linkFailed) await record(lk, dInit);
       for (const x of w) out.warnings.push(it.name + ' — ' + x);
       bump('initiative extras', 'created');
       await sleep(120);
