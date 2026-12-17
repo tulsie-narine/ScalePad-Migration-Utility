@@ -2790,14 +2790,45 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
   if (objects.deliverables) tenantPhase('Copying deliverables');
   if (objects.deliverables) {
     let custom = 0;
-    for (const dv of await srcList('/cs/v1/deliverables?' + clientFilter, 'Deliverables')) {
+    const dvRows = await srcList('/cs/v1/deliverables?' + clientFilter, 'Deliverables');
+    if (!dvRows.length) out.warnings.push('Deliverables — none found for this client in the source tenant (meeting agendas are not included).');
+    for (const dv of dvRows) {
       const lk = dst.id + '|deliverable|' + dv.id;
       if (ledger[lk]) { bump('deliverables', 'skipped'); continue; }
       const tpl = mapId('deliverableTemplates', dv.template_id);
-      if (!tpl) { custom++; continue; }
       try {
-        const r = await tenantFetch('dest', '/cs/v1/clients/' + encodeURIComponent(dst.id) + '/deliverables/create-from/template/' + encodeURIComponent(tpl), { method: 'POST', body: { name: dv.name || null } });
-        await record(lk, r?.deliverable?.id || 'created');
+        let r = null;
+        if (tpl) {
+          try { r = await tenantFetch('dest', '/cs/v1/clients/' + encodeURIComponent(dst.id) + '/deliverables/create-from/template/' + encodeURIComponent(tpl), { method: 'POST', body: { name: dv.name || null } }); }
+          catch (error) { out.warnings.push('Deliverable "' + dv.name + '" — template copy failed (' + error.message.slice(0, 120) + '); rebuilding it from its sections instead.'); }
+        }
+        if (!r) {
+          // No matching template in the destination (or it failed): rebuild the report from the source's own sections and settings.
+          const x = (await tenantFetch('source', '/cs/v1/deliverables/' + encodeURIComponent(dv.id)))?.deliverable;
+          if (!x?.sections?.length) { custom++; out.warnings.push('Deliverable "' + dv.name + '" — no sections could be read from the source; not copied.'); continue; }
+          let dropped = 0;
+          const sections = x.sections.map((sec, i) => ({
+            section_key: sec.section_key, name: sec.name || null, summary_json: sec.summary_json || null, display_order: sec.display_order ?? i,
+            include_cover_page: sec.include_cover_page ?? true, use_landscape_cover_page: !!sec.use_landscape_cover_page, include_exec_summary: sec.include_exec_summary ?? true,
+            components: (sec.components || []).filter((c) => { if (c.component_type_configuration?.type === 'Vendor') { dropped++; return false; } return true; }).map((c) => ({
+              component_key: c.component_key, component_type_configuration: { type: c.component_type_configuration?.type || 'LifecycleManager' },
+              configuration: c.configuration || null, display_order: c.display_order ?? null,
+            })),
+          }));
+          for (let tries = 0; ; tries++) {
+            try { r = await tenantFetch('dest', '/cs/v1/clients/' + encodeURIComponent(dst.id) + '/deliverables', { method: 'POST', body: { name: dv.name || x.name || null, sections } }); break; }
+            catch (error) {
+              const bad = error.message.match(/-> 4\d\d: .*component '([^']+)'/);
+              if (!bad || tries > 8) throw error;
+              let removed = 0;
+              for (const sec of sections) { const n = sec.components.length; sec.components = sec.components.filter((c) => c.component_key !== bad[1]); removed += n - sec.components.length; }
+              if (!removed) throw error;
+              out.warnings.push('Deliverable "' + dv.name + '" — the "' + bad[1] + '" component was left out because its settings don\'t fit the destination.');
+            }
+          }
+          if (dropped) out.warnings.push('Deliverable "' + dv.name + '" — ' + dropped + ' integration component(s) left out; re-add them in the destination.');
+        }
+        await record(lk, r?.deliverable?.id || r?.id || 'created');
         if (r?.omitted_component_keys?.length) out.warnings.push('Deliverable "' + dv.name + '" — ' + r.omitted_component_keys.length + ' integration section(s) skipped (integration not set up for this client).');
         bump('deliverables', 'created');
       } catch (error) { bump('deliverables', 'failed'); out.errors.push('Deliverable "' + (dv.name || dv.id) + '": ' + error.message); }
