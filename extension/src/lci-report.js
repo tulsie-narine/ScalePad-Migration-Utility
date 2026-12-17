@@ -10,6 +10,7 @@ function lcirState() {
     state.lcir = {
       setup: null, loading: false, error: null, search: '', selected: new Set(), types: new Set(LCIR().TYPES.map((t) => t.id)),
       tabs: { lci: null, lm: null }, run: null, report: null, openClient: null, view: 'attention', loadedSaved: false,
+      clientFilter: 'all', limit: 40,
     };
   }
   return state.lcir;
@@ -203,14 +204,6 @@ async function lcirSaveReport() {
 
 // ---------- run ----------
 
-function lcirMappings() {
-  const s = lcirState();
-  const q = window.Propel.normName(s.search);
-  return (s.setup?.mappings || [])
-    .filter((m) => !q || window.Propel.normName(m.lci_display_name + ' ' + m.lm_display_name).includes(q))
-    .sort((a, b) => String(a.lci_display_name).localeCompare(String(b.lci_display_name)));
-}
-
 async function lcirStart() {
   const s = lcirState();
   const L = LCIR();
@@ -333,6 +326,17 @@ function renderLciReport(source) {
   if (!s.tabs.lci && !s.tabs.lm && !s._probed) { s._probed = true; queueMicrotask(async () => { await lcirFindTabs(); rerenderLcir(); }); }
   const granted = !!state.access[source.id];
   const body = [];
+
+  // Choosing a destination takes over the panel: at this width a list of clients, each with its own
+  // dropdown of every destination, is unusable.
+  if (s.mig?.destPick) {
+    const pick = renderLcimDestPick(s.mig.destPick);
+    $('sourceDetail').replaceChildren(
+      h('button', { class: 'back-btn', type: 'button', onclick: lcimCloseDest }, icon('back'), 'Clients'),
+      h('div', { class: 'detail-head' }, h('div', { class: 'title' }, h('h1', { text: 'Destination' }))),
+      ...pick);
+    return;
+  }
 
   const mode = s.mode || 'migrate';
   const migrate = mode === 'migrate';
@@ -457,47 +461,75 @@ function renderLcirClientSource() {
 function renderLcirPicker() {
   const s = lcirState();
   const L = LCIR();
-  const list = lcirMappings();
   const running = !!s.run?.running;
-  const search = h('input', { class: 'input', type: 'search', placeholder: 'Filter clients…', 'aria-label': 'Filter Lifecycle Insights clients', value: s.search });
-  search.addEventListener('input', () => {
-    s.search = search.value;
-    rerenderLcir();
-    const a = document.querySelector('.lcir-search input');
-    if (a) { a.focus(); a.setSelectionRange(a.value.length, a.value.length); }
-  });
-  const shownIds = list.map((m) => String(m.lci_tenant_company_id));
-  const allShownOn = shownIds.length && shownIds.every((id) => s.selected.has(id));
+  const norm = window.Propel.normName;
+  const q = norm(s.search);
+  const all = s.setup.mappings;
+  const pairable = (m) => !!m.lm_client_id;
+  const searched = all.filter((m) => !q || norm(m.lci_display_name).includes(q) || norm(m.lm_display_name || '').includes(q));
+  const matchedAll = all.filter(pairable).length;
+  const filter = s.clientFilter || 'all';
+  const rows = searched.filter((m) => filter === 'all' || (filter === 'matched') === pairable(m))
+    .sort((a, b) => String(a.lci_display_name).localeCompare(String(b.lci_display_name)));
+  const limit = s.limit || 40;
+  const shown = rows.slice(0, limit);
+  const selectable = rows.filter(pairable);
+  const allShownOn = selectable.length && selectable.every((m) => s.selected.has(String(m.lci_tenant_company_id)));
   const typeChip = (t) => {
     const box = h('input', { type: 'checkbox', disabled: running });
     box.checked = s.types.has(t.id);
     box.addEventListener('change', () => { box.checked ? s.types.add(t.id) : s.types.delete(t.id); rerenderLcir(); });
     return h('label', { class: 'toggle-chip' + (running ? ' is-disabled' : '') }, box, t.lci);
   };
+  const allTypesOn = L.TYPES.every((t) => s.types.has(t.id));
   return h('section', { class: 'card' },
-    h('h2', { class: 'card-title', text: 'Clients to compare' }),
-    renderLcirClientSource(),
-    h('p', { class: 'muted small', text: s.setup.byName
-      ? s.setup.mappings.filter((m) => m.lm_client_id).length + ' clients are paired by name. Each is compared with the ScalePad CS client it is paired with; the rest cannot be compared until a client is picked in Migrate.'
-      : s.setup.mappings.length + ' clients are linked in LCI’s migration mapping. Each is compared with the ScalePad CS client it’s linked to.' }),
-    h('div', { class: 'type-grid' }, ...L.TYPES.map(typeChip)),
-    h('p', { class: 'muted small', text: 'Recommendation and assessment templates are compared once for the whole account.' }),
-    h('div', { class: 'lcir-search client-search' }, search),
-    h('div', { class: 'review-toolbar', style: 'margin-top:0' },
-      h('span', { class: 'muted small', text: s.selected.size + ' of ' + s.setup.mappings.length + ' selected' + (s.search ? ' · ' + list.length + ' shown' : '') }),
+    h('div', { class: 'list-head', style: 'margin-top:0' }, h('h2', { text: 'Data to compare' }),
       h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
-        for (const id of shownIds) allShownOn ? s.selected.delete(id) : s.selected.add(id);
+        for (const t of L.TYPES) allTypesOn ? s.types.delete(t.id) : s.types.add(t.id);
         rerenderLcir();
-      } }, allShownOn ? (s.search ? 'Clear shown' : 'Clear all') : (s.search ? 'Select shown' : 'Select all'))),
-    h('div', { class: 'lcir-clients' }, ...list.map((m) => {
-      const id = String(m.lci_tenant_company_id);
-      const box = h('input', { type: 'checkbox', 'aria-label': 'Compare ' + m.lci_display_name, disabled: running });
-      box.checked = s.selected.has(id);
-      box.addEventListener('change', () => { box.checked ? s.selected.add(id) : s.selected.delete(id); rerenderLcir(); });
-      const renamed = window.Propel.normName(m.lci_display_name) !== window.Propel.normName(m.lm_display_name);
-      return h('label', { class: 'lcir-client' }, box,
-        h('span', {}, h('strong', { text: m.lci_display_name }), renamed ? h('small', { text: '→ ' + m.lm_display_name }) : ''));
-    })));
+      } }, allTypesOn ? 'Clear all' : 'Select all')),
+    h('div', { class: 'chip-grid' }, ...L.TYPES.map(typeChip)),
+    h('p', { class: 'field-help', text: 'Recommendation and assessment templates are compared once for the whole account, not per client.' }),
+    renderLcirClientSource(),
+    h('div', { class: 'list-head' }, h('h2', { text: 'Clients' }),
+      h('span', {}, s.selected.size + ' selected', selectable.length ? ' · ' : '',
+        selectable.length ? h('button', { class: 'link-btn', type: 'button', disabled: running, title: 'Selects clients paired with a ScalePad CS client' + (q || filter !== 'all' ? ', in this list' : ''), onclick: () => {
+          for (const m of selectable) {
+            const id = String(m.lci_tenant_company_id);
+            allShownOn ? s.selected.delete(id) : s.selected.add(id);
+          }
+          rerenderLcir();
+        } }, allShownOn ? 'Clear' : 'Select matched') : '')),
+    h('div', { class: 'seg seg-3 seg-accent', role: 'tablist', 'aria-label': 'Show clients' },
+      ...[['all', 'All', all.length], ['matched', 'Matched', matchedAll], ['unmatched', 'Unmatched', all.length - matchedAll]].map(([id, label, count]) => h('button', {
+        class: 'seg-btn' + (filter === id ? ' is-active' : ''), type: 'button', role: 'tab', 'aria-selected': String(filter === id),
+        onclick: () => { s.clientFilter = id; s.limit = 40; rerenderLcir(); } }, label, h('b', { text: String(count) })))),
+    all.length - matchedAll ? h('p', { class: 'field-help', text: 'A client with no pair cannot be compared. Give it a ScalePad CS client on the Migrate tab, or connect it in Lifecycle Insights.' }) : '',
+    searchBox(s.search, 'Search clients', (v) => { s.search = v; s.limit = 40; rerenderLcir(); }, 'lcir-clients'),
+    h('div', { class: 'pick-list' },
+      ...shown.map((m) => {
+        const id = String(m.lci_tenant_company_id);
+        const paired = pairable(m);
+        const box = h('input', { type: 'checkbox', 'aria-label': 'Compare ' + m.lci_display_name, disabled: running || !paired });
+        box.checked = s.selected.has(id) && paired;
+        box.addEventListener('change', () => { box.checked ? s.selected.add(id) : s.selected.delete(id); rerenderLcir(); });
+        return h('div', { class: 'pick-row' },
+          h('label', { class: 'pick-check' }, box),
+          h('span', { class: 'pick-main is-static' },
+            paired
+              ? h('span', {}, h('strong', { class: 'pair' },
+                  h('span', { text: m.lci_display_name }),
+                  h('span', { class: 'pair-arrow', 'aria-hidden': 'true', text: ' → ' }),
+                  h('span', { text: m.lm_display_name || m.lm_client_id })),
+                h('small', { text: s.setup.byName ? 'Matched by name' : 'Linked in Lifecycle Insights' }))
+              : h('span', {}, h('strong', { text: m.lci_display_name }),
+                h('small', { class: 'is-warn', text: 'Not paired' }))));
+      }),
+      !rows.length ? h('p', { class: 'list-empty', text: s.search ? 'No client matches “' + s.search + '”.'
+        : filter === 'matched' ? 'No client is paired with a ScalePad CS client yet.'
+        : filter === 'unmatched' ? 'Every client is paired.'
+        : 'Lifecycle Insights has no clients to compare.' }) : '',
+      rows.length > limit ? h('button', { class: 'list-more', type: 'button', onclick: () => { s.limit = limit + 40; rerenderLcir(); } }, 'Show more (' + (rows.length - limit) + ' left)') : ''));
 }
 
 function renderLcirProgress() {

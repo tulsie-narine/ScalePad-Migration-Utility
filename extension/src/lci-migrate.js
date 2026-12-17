@@ -17,7 +17,8 @@ function lcimState() {
   const s = lcirState();
   if (!s.mig) {
     s.mig = { clients: null, loadingClients: false, pairs: {}, selected: new Set(), types: new Set(LCIM_TYPES.map((t) => t.id)),
-      reportMatch: 'lackovic', run: null, results: {}, search: '', error: null, loadedPairs: false };
+      reportMatch: 'lackovic', run: null, results: {}, search: '', error: null, loadedPairs: false,
+      clientFilter: 'all', limit: 40, destPick: null, destSearch: '', destLimit: 60, pendingSelect: null };
   }
   return s.mig;
 }
@@ -39,13 +40,35 @@ async function lcimLoadClients() {
   rerenderLcir();
 }
 
-/** The chosen destination for an LCI client: a saved pick, else a same-name client. */
+/**
+ * The chosen destination for an LCI client: a saved pick, else the one ScalePad CS client of the
+ * same name. Two destination clients sharing that name can't be told apart, so neither is used and
+ * the client is left for the operator to choose, the way the tenant migration does it.
+ */
 function lcimDest(mapping) {
   const m = lcimState();
   const id = String(mapping.lci_tenant_company_id);
   if (m.pairs[id] !== undefined) return m.pairs[id] ? (m.clients || []).find((c) => c.id === m.pairs[id]) || null : null;
   const n = window.Propel.normName;
-  return (m.clients || []).find((c) => n(c.name) === n(mapping.lci_display_name)) || (m.clients || []).find((c) => n(c.name) === n(mapping.lm_display_name)) || null;
+  const only = (name) => {
+    const k = n(name);
+    if (!k) return null;
+    const hits = (m.clients || []).filter((c) => n(c.name) === k);
+    return hits.length === 1 ? hits[0] : null;
+  };
+  return only(mapping.lci_display_name) || only(mapping.lm_display_name) || null;
+}
+
+/** The clients a run would actually copy: selected, and with somewhere to go. */
+function lcimReady() {
+  const s = lcirState();
+  const m = lcimState();
+  return (s.setup?.mappings || []).filter((x) => m.selected.has(String(x.lci_tenant_company_id)) && lcimDest(x));
+}
+
+/** Writes every pick at once, for the bulk actions over a filtered list. */
+async function lcimSavePairs() {
+  await chrome.storage.local.set({ [LCIM_PAIRS_KEY]: lcimState().pairs });
 }
 
 async function lcimSetPair(lciId, destId) {
@@ -64,8 +87,7 @@ async function lcimStart() {
   const s3 = chrome.permissions?.request ? chrome.permissions.request({ origins: ['https://lciweb-ue1-saved-reports.s3.amazonaws.com/*'] }).catch(() => false) : Promise.resolve(false);
   const s = lcirState();
   const m = lcimState();
-  const list = s.setup.mappings.filter((x) => m.selected.has(String(x.lci_tenant_company_id)));
-  const jobs = list.map((x) => ({ mapping: x, dest: lcimDest(x) })).filter((j) => j.dest);
+  const jobs = lcimReady().map((x) => ({ mapping: x, dest: lcimDest(x) }));
   if (!jobs.length) { showToast('Pick at least one client with a ScalePad CS destination.'); return; }
   const types = [...m.types];
   const objects = Object.fromEntries(types.map((t) => [t, true]));
@@ -265,15 +287,7 @@ function renderLcimPanel() {
 
   out.push(renderLcimRecTemplates());
 
-  // Picker
-  const n = window.Propel.normName;
-  const q = n(m.search);
-  const list = s.setup.mappings.filter((x) => !q || n(x.lci_display_name).includes(q) || n(x.lm_display_name).includes(q));
-  const search = h('input', { class: 'input', type: 'search', placeholder: 'Filter clients…', 'aria-label': 'Filter Lifecycle Insights clients', value: m.search });
-  search.addEventListener('input', () => {
-    m.search = search.value; rerenderLcir();
-    const a = document.querySelector('.lcim-search input'); if (a) { a.focus(); a.setSelectionRange(a.value.length, a.value.length); }
-  });
+  // ----- What to migrate -----
   const typeChip = (t) => {
     const box = h('input', { type: 'checkbox', disabled: running });
     box.checked = m.types.has(t.id);
@@ -282,44 +296,167 @@ function renderLcimPanel() {
   };
   const match = h('input', { class: 'input', type: 'text', value: m.reportMatch, disabled: running, 'aria-label': 'Report Builder template name contains' });
   match.addEventListener('change', () => { m.reportMatch = match.value.trim() || 'lackovic'; });
-  const ready = [...m.selected].filter((id) => lcimDest(s.setup.mappings.find((x) => String(x.lci_tenant_company_id) === id) || {})).length;
+  const allTypesOn = LCIM_TYPES.every((t) => m.types.has(t.id));
+  out.push(h('section', { class: 'card' },
+    h('div', { class: 'list-head', style: 'margin-top:0' }, h('h2', { text: 'Data to migrate' }),
+      h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
+        for (const t of LCIM_TYPES) allTypesOn ? m.types.delete(t.id) : m.types.add(t.id);
+        rerenderLcir();
+      } }, allTypesOn ? 'Clear all' : 'Select all')),
+    h('div', { class: 'chip-grid' }, ...LCIM_TYPES.map(typeChip)),
+    h('p', { class: 'field-help', text: 'Copied for every client you select. Records already migrated are skipped, so a re-run only fills gaps.' }),
+    m.types.has('deliverables') ? h('div', { class: 'field-block' },
+      h('label', { class: 'field-label', text: 'Report Builder templates whose name contains' }), match) : ''));
+
+  // ----- Clients -----
+  const norm = window.Propel.normName;
+  const q = norm(m.search);
+  const all = s.setup.mappings;
+  const searched = all.filter((x) => !q || norm(x.lci_display_name).includes(q) || norm(lcimDest(x)?.name || '').includes(q));
+  const matchedAll = all.filter((x) => lcimDest(x)).length;
+  const filter = m.clientFilter || 'all';
+  const rows = searched.filter((x) => filter === 'all' || (filter === 'matched') === !!lcimDest(x));
+  const limit = m.limit || 40;
+  const shown = rows.slice(0, limit);
+  const selectable = rows.filter((x) => lcimDest(x));
+  const allShownOn = selectable.length && selectable.every((x) => m.selected.has(String(x.lci_tenant_company_id)));
+  const ready = lcimReady().length;
 
   out.push(h('section', { class: 'card' },
-    h('h2', { class: 'card-title', text: 'Clients to migrate' }),
     renderLcirClientSource(),
-    h('p', { class: 'muted small', text: 'Pick the ScalePad CS client each one goes into. Clients with the same name are matched for you; your picks are remembered.' }),
+    h('div', { class: 'list-head', style: 'margin-top:0' }, h('h2', { text: 'Clients' }),
+      h('span', {}, m.selected.size + ' selected', selectable.length ? ' · ' : '',
+        selectable.length ? h('button', { class: 'link-btn', type: 'button', disabled: running, title: 'Selects clients that have a destination' + (q || filter !== 'all' ? ', in this list' : ''), onclick: () => {
+          for (const x of selectable) {
+            const id = String(x.lci_tenant_company_id);
+            allShownOn ? m.selected.delete(id) : m.selected.add(id);
+          }
+          rerenderLcir();
+        } }, allShownOn ? 'Clear' : 'Select matched') : '')),
+    h('div', { class: 'seg seg-3 seg-accent', role: 'tablist', 'aria-label': 'Show clients' },
+      ...[['all', 'All', all.length], ['matched', 'Matched', matchedAll], ['unmatched', 'Unmatched', all.length - matchedAll]].map(([id, label, count]) => h('button', {
+        class: 'seg-btn' + (filter === id ? ' is-active' : ''), type: 'button', role: 'tab', 'aria-selected': String(filter === id),
+        onclick: () => { m.clientFilter = id; m.limit = 40; rerenderLcir(); } }, label, h('b', { text: String(count) })))),
+    rows.length ? h('div', { class: 'list-head', style: 'margin-top:6px' },
+      h('span', { class: 'field-help', text: 'Set desired action for the ' + rows.length + ' client' + (rows.length === 1 ? '' : 's') + ' shown:' }),
+      h('span', {},
+        h('button', { class: 'link-btn', type: 'button', disabled: running, title: 'Mark every listed client “Don’t migrate”', onclick: async () => {
+          for (const x of rows) { m.pairs[String(x.lci_tenant_company_id)] = ''; m.selected.delete(String(x.lci_tenant_company_id)); }
+          await lcimSavePairs();
+          showToast(rows.length + ' client' + (rows.length === 1 ? '' : 's') + ' set to Don’t migrate.');
+          rerenderLcir();
+        } }, 'Don’t migrate'), ' · ',
+        h('button', { class: 'link-btn', type: 'button', disabled: running, title: 'Remove manual choices and go back to name matching', onclick: async () => {
+          for (const x of rows) delete m.pairs[String(x.lci_tenant_company_id)];
+          await lcimSavePairs();
+          showToast('Back to name matching for ' + rows.length + ' client' + (rows.length === 1 ? '' : 's') + '.');
+          rerenderLcir();
+        } }, 'Match by name'))) : '',
+    searchBox(m.search, 'Search clients', (v) => { m.search = v; m.limit = 40; rerenderLcir(); }, 'lcim-clients'),
     m.loadingClients ? h('p', { class: 'muted small', text: 'Loading ScalePad CS clients…' }) : '',
     m.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: m.error })) : '',
-    h('div', { class: 'type-grid' }, ...LCIM_TYPES.map(typeChip)),
-    m.types.has('deliverables') ? h('label', { class: 'field' }, h('span', { class: 'small', text: 'Report Builder templates whose name contains' }), match) : '',
-    h('div', { class: 'lcim-search client-search' }, search),
-    list.length ? h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin:6px 0' },
-      h('span', { class: 'muted small', text: m.selected.size + ' of ' + s.setup.mappings.length + ' selected' + (q ? ' · ' + list.length + ' match the filter' : '') }),
-      h('button', { class: 'link-btn', type: 'button', disabled: running, onclick: () => {
-        // Select all / Clear works on the clients the filter shows.
-        const ids = list.map((x) => String(x.lci_tenant_company_id));
-        const allOn = ids.every((id) => m.selected.has(id));
-        for (const id of ids) allOn ? m.selected.delete(id) : m.selected.add(id);
-        rerenderLcir();
-      } }, list.every((x) => m.selected.has(String(x.lci_tenant_company_id))) ? 'Clear all' : (q ? 'Select all matching' : 'Select all'))) : '',
-    !list.length ? h('p', { class: 'muted small', text: s.setup.mappings.length ? 'No client matches the filter.' : 'No clients to migrate.' }) : '',
-    h('div', { class: 'lcir-clients' }, ...list.map((x) => {
-      const id = String(x.lci_tenant_company_id);
-      const box = h('input', { type: 'checkbox', 'aria-label': 'Migrate ' + x.lci_display_name, disabled: running });
-      box.checked = m.selected.has(id);
-      box.addEventListener('change', () => { box.checked ? m.selected.add(id) : m.selected.delete(id); rerenderLcir(); });
-      const dest = lcimDest(x);
-      const sel = h('select', { class: 'input input-sm', disabled: running || !m.clients, 'aria-label': 'ScalePad CS client for ' + x.lci_display_name },
-        h('option', { value: '', text: '— not migrated —' }),
-        ...(m.clients || []).map((c) => { const o = h('option', { value: c.id, text: c.name }); if (dest && dest.id === c.id) o.selected = true; return o; }));
-      sel.addEventListener('change', async () => { await lcimSetPair(id, sel.value); rerenderLcir(); });
-      const done = m.results[id];
-      return h('div', { class: 'lcir-client lcim-row' }, box,
-        h('span', {}, h('strong', { text: x.lci_display_name }), done ? h('small', { text: done.error ? ' · failed' : ' · migrated' }) : ''), sel);
-    })),
+    h('div', { class: 'pick-list' },
+      ...shown.map(renderLcimClientRow),
+      !rows.length ? h('p', { class: 'list-empty', text: m.search ? 'No client matches “' + m.search + '”.'
+        : filter === 'matched' ? 'No client has a destination yet.'
+        : filter === 'unmatched' ? 'Every client has a destination.'
+        : 'Lifecycle Insights has no clients to migrate.' }) : '',
+      rows.length > limit ? h('button', { class: 'list-more', type: 'button', onclick: () => { m.limit = limit + 40; rerenderLcir(); } }, 'Show more (' + (rows.length - limit) + ' left)') : ''),
     h('div', { class: 'picker-actions', style: 'margin-top:10px' },
-      h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: running || !ready || !m.types.size, onclick: lcimStart },
+      h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: running || !ready || !m.types.size, onclick: lcimStart,
+        title: ready ? '' : 'Select at least one client with a destination' },
         icon('swap'), running ? 'Migrating…' : 'Migrate ' + ready + ' client' + (ready === 1 ? '' : 's'))),
     h('p', { class: 'muted small', text: 'Re-running skips anything already migrated (tracked in this browser and included in Settings › Backup). After wiping a client in ScalePad CS, use “Forget migrated records” before migrating it again.' })));
   return out;
+}
+
+/** One client: where it goes, how that was decided, and what the last run did with it. */
+function renderLcimClientRow(mapping) {
+  const m = lcimState();
+  const id = String(mapping.lci_tenant_company_id);
+  const dest = lcimDest(mapping);
+  const running = !!m.run?.running;
+  const box = h('input', { type: 'checkbox', 'aria-label': 'Migrate ' + mapping.lci_display_name, disabled: running });
+  box.checked = m.selected.has(id) && !!dest;
+  box.addEventListener('change', () => {
+    // Nowhere to put it yet: choose that first, and tick it once chosen.
+    if (box.checked && !dest) { m.pendingSelect = id; lcimGoDest(id); return; }
+    box.checked ? m.selected.add(id) : m.selected.delete(id);
+    rerenderLcir();
+  });
+  const done = m.results[id];
+  const how = m.pairs[id] ? 'Set by you' : 'Matched by name';
+  const ran = done ? ' · ' + (done.error ? 'failed' : 'migrated') : '';
+  return h('div', { class: 'pick-row' },
+    h('label', { class: 'pick-check' }, box),
+    h('button', { class: 'pick-main', type: 'button', disabled: running,
+      'aria-label': mapping.lci_display_name + ': destination ' + (dest ? dest.name : 'not chosen') + '. Change destination',
+      onclick: () => lcimGoDest(id) },
+      dest
+        ? h('span', {}, h('strong', { class: 'pair' },
+            h('span', { text: mapping.lci_display_name }),
+            h('span', { class: 'pair-arrow', 'aria-hidden': 'true', text: ' → ' }),
+            h('span', { text: dest.name })),
+          h('small', { class: done?.error ? 'is-warn' : null, text: how + ran }))
+        : h('span', {}, h('strong', { text: mapping.lci_display_name }),
+          h('small', { class: m.pairs[id] === '' ? null : 'is-warn', text: (m.pairs[id] === '' ? 'Not migrated' : 'Choose destination') + ran })),
+      icon('chevron')));
+}
+
+/** Open the destination picker for one LCI client. */
+function lcimGoDest(lciId) {
+  const m = lcimState();
+  m.destPick = lciId;
+  m.destSearch = '';
+  m.destLimit = 60;
+  rerenderLcir();
+  $('main').scrollTop = 0;
+}
+
+function lcimCloseDest() {
+  const m = lcimState();
+  m.destPick = null;
+  m.pendingSelect = null;
+  m.destSearch = '';
+  rerenderLcir();
+}
+
+/**
+ * Which ScalePad CS client one Lifecycle Insights client is copied into. Mirrors the tenant
+ * migration's destination screen: a search, "Don't migrate", then every destination client.
+ */
+function renderLcimDestPick(lciId) {
+  const s = lcirState();
+  const m = lcimState();
+  const mapping = (s.setup?.mappings || []).find((x) => String(x.lci_tenant_company_id) === String(lciId));
+  if (!mapping) { queueMicrotask(lcimCloseDest); return []; }
+  const current = lcimDest(mapping);
+  const norm = window.Propel.normName;
+  const q = norm(m.destSearch || '');
+  const dests = (m.clients || []).filter((d) => !q || norm(d.name).includes(q));
+  const limit = m.destLimit || 60;
+  const choose = async (destId) => {
+    await lcimSetPair(lciId, destId);
+    if (destId && (m.pendingSelect === String(lciId) || m.selected.has(String(lciId)))) m.selected.add(String(lciId));
+    if (!destId) m.selected.delete(String(lciId));
+    lcimCloseDest();
+  };
+  // What is ticked is what was decided, not what resolving it produced: a client nobody has chosen
+  // for, and that no name matched, has nothing ticked rather than appearing set to Don't migrate.
+  const picked = m.pairs[String(lciId)];
+  const chosen = picked === '' ? null : picked || (current ? current.id : undefined);
+  const row = (id, title, sub, extra = '') => h('div', { class: 'pick-row is-plain' + extra + (chosen === id ? ' is-chosen' : '') },
+    h('span', { class: 'pick-icon' }, h('span', { class: 'pick-radio' })),
+    h('button', { class: 'pick-main', type: 'button', 'aria-pressed': String(chosen === id), onclick: () => choose(id) },
+      h('span', {}, h('strong', { text: title }), sub ? h('small', { text: sub }) : ''), ''));
+  setActionBar({ actions: [{ label: 'Cancel', kind: 'secondary', onClick: lcimCloseDest }] });
+  return [
+    h('p', { class: 'screen-sub', text: 'Where ' + mapping.lci_display_name + ' is copied to in the ScalePad CS account your API key belongs to.' }),
+    searchBox(m.destSearch || '', 'Search ScalePad CS clients', (v) => { m.destSearch = v; m.destLimit = 60; rerenderLcir(); }, 'lcim-dest'),
+    h('div', { class: 'pick-list' },
+      q ? '' : row(null, 'Don’t migrate', 'Leave this client out', ' is-skip'),
+      ...dests.slice(0, limit).map((d) => row(d.id, d.name, current?.id === d.id && !picked ? 'Matched by name' : '')),
+      !dests.length ? h('p', { class: 'list-empty', text: m.clients ? 'No ScalePad CS client matches.' : 'Loading ScalePad CS clients…' }) : '',
+      dests.length > limit ? h('button', { class: 'list-more', type: 'button', onclick: () => { m.destLimit = limit + 60; rerenderLcir(); } }, 'Show more (' + (dests.length - limit) + ' left)') : ''),
+  ];
 }
