@@ -1001,13 +1001,17 @@ async function cleanupPreview({ clientId, types }) {
   return counts;
 }
 
-async function cleanupDeleteType({ clientId, type }) {
+async function cleanupDeleteType({ clientId, type, jobId, base = 0, grand = 0, label = '' }) {
   if (!CLEANUP_TYPES.includes(type)) throw new Error('Unknown record type: ' + type);
   const ids = await listClientRecords(type, clientId);
   const failures = [];
   let deleted = 0;
+  let n = 0;
   for (const id of ids) {
     try { await deleteRecord(type, id); deleted++; } catch (error) { failures.push({ id, detail: error.message }); }
+    n++;
+    // Live progress per record: the panel's bar counts every record, not just finished clients.
+    if (jobId) emitProgress(jobId, label + ' ' + n + ' of ' + ids.length, Math.min(base + n, grand || base + n), grand || base + ids.length, n === ids.length);
     await sleep(120);
   }
   return { type, total: ids.length, deleted, failures };

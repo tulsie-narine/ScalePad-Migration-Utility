@@ -3669,8 +3669,9 @@ async function runCleanup() {
   const run = c.run;
   if (!startJob('client-cleanup', {
     title: 'Client clean up',
-    read: () => ({ running: run.running, done: run.done, total: run.items.length,
-      status: run.running ? (run.paused ? 'Paused · ' : '') + 'Client ' + Math.min(run.done + 1, run.items.length) + ' of ' + run.items.length + ' · ' + (run.phase || '').replace(/…$/, '')
+    read: () => ({ running: run.running, done: run.running && jobProgress('client-cleanup') ? jobProgress('client-cleanup').done : run.done,
+      total: run.running && jobProgress('client-cleanup') ? jobProgress('client-cleanup').total : run.items.length,
+      status: run.running ? (run.paused ? 'Paused · ' : '') + 'Client ' + Math.min(run.done + 1, run.items.length) + ' of ' + run.items.length + ' · ' + (run.phase || '').replace(/…$/, '') + (jobProgress('client-cleanup')?.text ? ' · ' + jobProgress('client-cleanup').text : '')
         : 'Finished · ' + run.items.filter((i) => i.status === 'done').length + ' of ' + run.items.length + ' clients cleaned',
       tone: run.items.some((i) => i.status === 'failed') ? 'failed' : run.items.some((i) => i.status === 'partial') ? 'warn' : '' }),
     openDetails: () => openUtilityById('client-cleanup'),
@@ -3681,6 +3682,10 @@ async function runCleanup() {
   run.done = 0;
   run.running = true;
   run.paused = false;
+  // Total records to delete (selected types only), so the bar moves with every record.
+  const grand = c.preview.filter((e) => previewTotal(e) > 0).reduce((n, e) => n + types.reduce((m, t) => m + (typeof e.counts[t] === 'number' ? e.counts[t] : 0), 0), 0);
+  const doneRecords = () => run.items.reduce((n, i) => n + Object.values(i.results).reduce((m, r) => m + (r.total || 0), 0), 0);
+  delete shell.progress['client-cleanup'];
   rerenderCleanup();
   for (const item of run.items) {
     item.status = 'running';
@@ -3688,7 +3693,7 @@ async function runCleanup() {
       while (run.paused) await new Promise((r) => setTimeout(r, 400));
       run.phase = item.name + ': deleting ' + CLEANUP_TYPE_LABELS[type].toLowerCase() + '…';
       rerenderCleanup();
-      const res = await send({ type: 'CLEANUP_DELETE_TYPE', payload: { clientId: item.id, type } });
+      const res = await send({ type: 'CLEANUP_DELETE_TYPE', payload: { clientId: item.id, type, jobId: 'client-cleanup', base: doneRecords(), grand, label: CLEANUP_TYPE_LABELS[type] } });
       item.results[type] = res.ok ? res.data : { total: 0, deleted: 0, failures: [], error: res.error };
     }
     const results = Object.values(item.results);
