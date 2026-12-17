@@ -955,6 +955,19 @@ async function listAllPages(path) {
   return out;
 }
 
+// Current ScalePad CS routes for each clean-up type. The older lifecycle-manager routes can miss records the
+// migration created, so both are listed together and a delete tries the current route first.
+const CLEANUP_MODERN = {
+  'action-items': { list: (c) => '/app/v1/tasks?filter%5Bclient.id%5D=eq%3A' + c, del: (id) => '/app/v1/tasks/' + id },
+  notes: { list: (c) => '/cs/v1/notes?filter%5Bclient.id%5D=eq%3A' + c, del: (id) => '/cs/v1/notes/' + id },
+  assessments: { list: (c) => '/cs/v1/assessments?filter%5Bclient.id%5D=eq%3A' + c, del: (id) => '/cs/v1/assessments/' + id },
+  deliverables: { list: (c) => '/cs/v1/deliverables?filter%5Bclient.id%5D=eq%3A' + c + '&filter%5Bis_test%5D=in%3Atrue%2Cfalse', del: (id) => '/cs/v1/deliverables/' + id },
+  meetings: { list: (c) => '/cs/v1/meetings?filter%5Bclient.id%5D=eq%3A' + c, del: (id) => '/cs/v1/meetings/' + id },
+  contracts: { list: (c) => '/cs/v1/agreements?filter%5Bclient.id%5D=eq%3A' + c, del: (id) => '/cs/v1/agreements/' + id },
+  goals: { list: (c) => '/cs/v1/goals?filter%5Bclient.id%5D=eq%3A' + c, del: (id) => '/cs/v1/goals/' + id },
+  initiatives: { list: (c) => '/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + c + '&include_internal=true&include_unscheduled=true', del: (id) => '/cs/v1/initiatives/' + id },
+};
+
 /** List one record type for a client: raw filter → eq: filter → unfiltered scan; always client-guarded. */
 async function listClientRecords(type, clientId) {
   const base = '/lifecycle-manager/v1/' + type;
@@ -975,15 +988,33 @@ async function listClientRecords(type, clientId) {
     }
     ids = [...new Set(ids)];
   }
+  const modern = CLEANUP_MODERN[type];
+  if (modern) {
+    try {
+      const rows = await listAllPages(modern.list(encodeURIComponent(clientId)));
+      for (const r of rows) {
+        const rc = recordClientId(r);
+        const id = r?.id || r?.[type.replace(/s$/, '').replace(/-/g, '_') + '_id'];
+        if (id && (!rc || rc === clientId)) ids.push(id);
+      }
+    } catch (_e) { /* the older listing above still applies */ }
+    ids = [...new Set(ids)];
+  }
   return ids;
 }
 
 /** DELETE with backoff on 429/5xx (honours the retry hints lmxFetch already applies). */
 async function deleteRecord(type, id) {
   const delays = [1000, 3000, 8000];
+  const key = (await getConfig()).apiKey;
+  const modern = CLEANUP_MODERN[type];
+  if (modern) {
+    try { await lmxFetchOnce(modern.del(id), { method: 'DELETE', key }); return; }
+    catch (error) { if (/-> (429|500|502|503|504)/.test(error.message)) await sleep(1500); /* otherwise try the older route */ }
+  }
   for (let attempt = 0; ; attempt++) {
     try {
-      await lmxFetchOnce('/lifecycle-manager/v1/' + type + '/' + id, { method: 'DELETE', key: (await getConfig()).apiKey });
+      await lmxFetchOnce('/lifecycle-manager/v1/' + type + '/' + id, { method: 'DELETE', key });
       return;
     } catch (error) {
       const retryable = /-> (429|500|502|503|504)/.test(error.message);
