@@ -369,7 +369,7 @@ function renderLciReport(source) {
     body.push(h('p', { class: 'field-help', style: 'margin:8px 2px 0', text: 'Chrome will ask before the utility can read app.lifecycleinsights.io and lm.scalepad.com.' }));
     body.push(h('button', { class: 'btn btn-primary btn-block', type: 'button', style: 'margin-top:10px', onclick: () => requestAccess(source) }, icon('lock'), 'Allow Page Access'));
   }
-  body.push(h('div', { class: 'picker-actions', style: 'margin-top:10px' },
+  body.push(h('div', { class: 'picker-actions', style: 'margin:10px 0 16px' },
     h('button', { class: 'btn ' + (s.setup ? 'btn-secondary' : 'btn-primary') + ' btn-sm', type: 'button', disabled: !granted || s.loading || s.run?.running, onclick: lcirLoadSetup },
       icon('refresh'), s.loading ? 'Loading…' : s.setup ? 'Reload clients' : 'Load clients')));
   if (s.error) body.push(h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: s.error })));

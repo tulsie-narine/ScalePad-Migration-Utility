@@ -236,9 +236,8 @@
             all = r?.templates || [];
             window.__lciReportBuilder = { at: Date.now(), data: all };
           }
-          const match = new RegExp(args.reportTemplateMatch || 'lackovic', 'i');
           const key = String(C);
-          return all.filter((t) => match.test(t.template_moniker || '')).map((t) => ({
+          return all.map((t) => ({
             template_id: t.template_id, name: t.template_moniker,
             hasClient: (t.report_components || []).some((c) => c.properties && c.properties[key]),
             components: (t.report_components || []).slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)).map((c) => ({

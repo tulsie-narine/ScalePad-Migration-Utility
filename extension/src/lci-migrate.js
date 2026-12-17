@@ -17,7 +17,7 @@ function lcimState() {
   const s = lcirState();
   if (!s.mig) {
     s.mig = { clients: null, loadingClients: false, pairs: {}, selected: new Set(), types: new Set(LCIM_TYPES.map((t) => t.id)),
-      reportMatch: 'lackovic', run: null, results: {}, search: '', error: null, loadedPairs: false,
+      run: null, results: {}, search: '', error: null, loadedPairs: false,
       clientFilter: 'all', limit: 40, screen: null, destSearch: '', destLimit: 60, pendingSelect: null };
   }
   return s.mig;
@@ -106,7 +106,7 @@ async function lcimStart() {
     const lciId = String(job.mapping.lci_tenant_company_id);
     m.run.current = job.mapping.lci_display_name + ': reading Lifecycle Insights…';
     rerenderLcir();
-    const read = await lcirReadLci({ mode: 'migrate', companyId: job.mapping.lci_tenant_company_id, types, reportTemplateMatch: m.reportMatch || 'lackovic' });
+    const read = await lcirReadLci({ mode: 'migrate', companyId: job.mapping.lci_tenant_company_id, types });
     if (!read.ok) { m.results[lciId] = { dest: job.dest, error: read.error }; m.run.done++; if (read.auth) break; continue; }
     m.run.current = job.mapping.lci_display_name + ': preparing rich text…';
     rerenderLcir();
@@ -435,8 +435,6 @@ function renderLcimSettings() {
     box.addEventListener('change', () => { box.checked ? m.types.add(x.id) : m.types.delete(x.id); rerenderLcir(); });
     return h('label', { class: 'toggle-chip' + (running ? ' is-disabled' : '') }, box, x.label);
   };
-  const match = h('input', { class: 'input', type: 'text', value: m.reportMatch, disabled: running, 'aria-label': 'Report Builder template name contains' });
-  match.addEventListener('change', () => { m.reportMatch = match.value.trim() || 'lackovic'; rerenderLcir(); });
   const allOn = LCIM_TYPES.every((x) => m.types.has(x.id));
   setActionBar({ info: m.types.size + ' selected', actions: [{ label: 'Done', onClick: lcimCloseDest }] });
   return [
@@ -450,8 +448,7 @@ function renderLcimSettings() {
       h('div', { class: 'chip-grid' }, ...LCIM_TYPES.map(typeChip))),
     m.types.has('deliverables') ? h('section', { class: 'settings-group' },
       h('h2', { text: 'Report Builder' }),
-      h('label', { class: 'field' }, h('span', { class: 'field-label', text: 'Templates whose name contains' }), match),
-      h('p', { class: 'field-help', text: 'Each matching template becomes a deliverable, built from the template\u2019s own sections.' })) : '',
+      h('p', { class: 'field-help', text: 'Every Report Builder template the client has becomes a deliverable, built from the template\u2019s own sections.' })) : '',
   ];
 }
 
