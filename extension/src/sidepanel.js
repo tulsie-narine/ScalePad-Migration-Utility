@@ -13,6 +13,7 @@ const state = {
   tab: null,
   data: { workspaceId: null, context: null, events: [], notes: [] },
   access: {},
+  permissionSnapshot: null,
   config: {},
   conn: { status: 'unknown', users: [], error: null }, // unknown | none | checking | ok | bad
   propel: { list: null, details: {}, selected: new Set(), open: new Set(['Production Questionnaires']), existing: new Map(), results: {}, loading: false, creating: false, error: null, tab: 'questionnaires' },
@@ -53,7 +54,10 @@ function icon(name) {
 function send(message) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(message, (response) => {
-      if (chrome.runtime.lastError) return resolve({ ok: false, error: chrome.runtime.lastError.message });
+      if (chrome.runtime.lastError) {
+        window.ScalePadDiagnostics?.record({ eventType: 'unexpected_error', severity: 'error', stepName: message?.type || 'extension_message', message: chrome.runtime.lastError.message });
+        return resolve({ ok: false, error: chrome.runtime.lastError.message });
+      }
       resolve(response || { ok: false, error: 'No response from the extension.' });
     });
   });
@@ -275,6 +279,8 @@ function openHelp(topic) {
         h('div', {}, h('span', { class: 'eyebrow', text: 'Help' }), h('h2', { text: t.title })),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close help', onclick: close }, icon('close'))),
       h('div', { class: 'help-search' }, search),
+      h('div', { class: 'help-report-cta' },
+        h('button', { class: 'btn btn-secondary btn-block', type: 'button', onclick: () => { close(); setTimeout(() => openReportProblem(), 190); } }, icon('alert'), 'Report a problem')),
       list));
   drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
   document.body.appendChild(drawer);
@@ -288,6 +294,288 @@ function showToast(message) {
   toast.classList.add('is-visible');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove('is-visible'), 3000);
+}
+
+// ---------- diagnostics and support report ----------
+
+function permissionContains(origins) {
+  return new Promise((resolve) => {
+    if (!origins?.length || !chrome.permissions?.contains) return resolve(false);
+    try {
+      chrome.permissions.contains({ origins }, (granted) => resolve(!chrome.runtime.lastError && !!granted));
+    } catch (_error) { resolve(false); }
+  });
+}
+
+function permissionsGetAll() {
+  return new Promise((resolve) => {
+    if (!chrome.permissions?.getAll) return resolve({ permissions: [], origins: [] });
+    try {
+      chrome.permissions.getAll((result) => {
+        const error = chrome.runtime.lastError;
+        resolve(error ? { permissions: [], origins: [], error: error.message } : result || { permissions: [], origins: [] });
+      });
+    } catch (error) { resolve({ permissions: [], origins: [], error: error.message || String(error) }); }
+  });
+}
+
+async function refreshDiagnosticPermissions() {
+  const manifest = chrome.runtime.getManifest();
+  const all = await permissionsGetAll();
+  const activeSource = detectedSource();
+  let activeTabHostname = null;
+  try { activeTabHostname = new URL(state.tab?.url || '').hostname || null; } catch (_error) { /* restricted tab */ }
+  const sourceAccess = await Promise.all(SOURCES.map(async (source) => {
+    const planned = source.status === 'planned';
+    const origins = await Promise.all((source.origins || []).map(async (origin) => ({
+      origin,
+      required: (manifest.host_permissions || []).includes(origin),
+      optional: (manifest.optional_host_permissions || []).includes(origin),
+      granted: planned ? false : await permissionContains([origin]),
+    })));
+    const allOriginsGranted = origins.length > 0 && origins.every((origin) => origin.granted);
+    const granted = planned ? false : (source.alwaysGranted ? true : allOriginsGranted || !!state.access[source.id]);
+    return {
+      sourceId: source.id,
+      sourceName: source.name,
+      status: source.status,
+      sourceBuilt: !planned,
+      destinationProduct: source.destination || productById(source.product)?.name || source.product || null,
+      permissionMode: source.alwaysGranted ? 'required' : 'optional',
+      permissionStatus: planned ? 'not_built' : granted ? 'allowed' : 'missing',
+      granted,
+      stateAccess: !!state.access[source.id],
+      activeTabMatches: activeSource?.id === source.id,
+      origins,
+      missingOrigins: origins.filter((origin) => !origin.granted).map((origin) => origin.origin),
+    };
+  }));
+  state.permissionSnapshot = {
+    capturedAt: new Date().toISOString(),
+    activeTabHostname,
+    activeTabSourceId: activeSource?.id || null,
+    extensionPermissions: all.permissions || [],
+    requiredHostPermissions: manifest.host_permissions || [],
+    optionalHostPermissions: manifest.optional_host_permissions || [],
+    grantedHostPermissions: all.origins || [],
+    sourceAccess,
+    ...(all.error ? { permissionCheckError: all.error } : {}),
+  };
+  return state.permissionSnapshot;
+}
+
+function diagnosticNoteSnapshot() {
+  const all = Array.isArray(state.issues) ? state.issues : [];
+  const bySeverity = {};
+  const byArea = {};
+  for (const issue of all) {
+    const severity = issue.severity || 'warning';
+    const area = issue.area || 'unknown';
+    bySeverity[severity] = (bySeverity[severity] || 0) + 1;
+    byArea[area] = (byArea[area] || 0) + 1;
+  }
+  return {
+    migrationNotes: all.slice(-240).map((issue) => ({
+      area: issue.area || null,
+      recordName: issue.item || null,
+      severity: issue.severity || 'warning',
+      detail: issue.detail || '',
+      createdAt: issue.at || null,
+      navigation: issue.where || null,
+    })),
+    issueSummary: { total: all.length, bySeverity, byArea },
+    activityLog: (state.data?.events || []).slice(-30).map((event) => ({
+      label: event.label || null,
+      detail: event.detail || '',
+      icon: event.icon || null,
+      createdAt: event.createdAt || null,
+    })),
+    workspaceNotes: (state.data?.notes || []).slice(-30).map((note) => ({
+      text: note.text || '',
+      createdAt: note.createdAt || null,
+    })),
+  };
+}
+
+function diagnosticContext(extra = {}) {
+  const job = currentJob?.();
+  const progress = job?.read?.() || {};
+  const source = state.sourceId ? sourceById(state.sourceId) : detectedSource();
+  const activeSource = detectedSource();
+  const notes = diagnosticNoteSnapshot();
+  let host = '';
+  try { host = new URL(state.tab?.url || '').hostname; } catch (_error) { /* restricted tab */ }
+  const workflow = extra.workflow || {
+    id: job?.id || state.utilityId || state.sourceId || state.view || 'workspace',
+    name: job?.title || (state.utilityId && utilityById(state.utilityId)?.name) || source?.name || currentScreenName(),
+  };
+  return {
+    workflow,
+    sourceProduct: source?.name || null,
+    destinationProduct: source?.product ? productById(source.product)?.name || source.product : null,
+    activeTabHostname: host || null,
+    activeTabSourceId: activeSource?.id || null,
+    activeTabMatchesSource: !!activeSource,
+    sourcePageDetected: source?.id || null,
+    sourcePageAccessStatus: source ? (state.access[source.id] ? 'granted' : 'missing') : 'unknown',
+    currentPermissionState: state.access || {},
+    permissionSnapshot: state.permissionSnapshot || null,
+    sourceAccess: state.permissionSnapshot?.sourceAccess || [],
+    runProgress: {
+      running: !!progress.running,
+      done: progress.done ?? 0,
+      total: progress.total ?? 0,
+      status: progress.status || null,
+      tone: progress.tone || null,
+      failed: progress.failed ?? progress.failedCount ?? null,
+      skipped: progress.skipped ?? progress.skippedCount ?? null,
+      warnings: progress.warnings ?? progress.warningCount ?? null,
+    },
+    totalRecords: progress.total || 0,
+    completedRecords: progress.done || 0,
+    failedRecords: progress.failed ?? progress.failedCount ?? 0,
+    skippedRecords: progress.skipped ?? progress.skippedCount ?? 0,
+    retryCount: progress.retries ?? progress.retryCount ?? 0,
+    finalRunStatus: progress.running ? 'running' : progress.tone === 'failed' ? 'failed' : progress.tone === 'warn' ? 'partial' : progress.status ? 'completed' : 'unknown',
+    runStart: job?.started ? new Date(job.started).toISOString() : null,
+    runEnd: job?.finished ? new Date(job.finished).toISOString() : null,
+    migrationNotes: notes.migrationNotes,
+    issueSummary: notes.issueSummary,
+    activityLog: notes.activityLog,
+    workspaceNotes: notes.workspaceNotes,
+    scalePadConnection: {
+      status: state.conn.status,
+      apiConfigured: !!state.config?.apiKey,
+      defaultAssignedUserConfigured: !!state.config?.evaluateUserId,
+    },
+    sanitizedErrorDetails: extra.error ? [String(extra.error)] : [],
+    ...extra,
+  };
+}
+
+function buildDiagnosticReport(draft, extra = {}) {
+  return window.ScalePadDiagnostics.buildReport({
+    userComment: draft.comment,
+    whatTryingToDo: draft.trying,
+    includeDiagnostics: draft.includeDiagnostics,
+    includeIdentifiableRecordNames: draft.includeNames,
+    context: diagnosticContext(extra),
+  });
+}
+
+function reportSummary(report) {
+  const count = (value) => String(Number(value || 0));
+  const size = new TextEncoder().encode(JSON.stringify(report)).length;
+  const access = (report.sourceAccess || []).filter((entry) => entry.sourceBuilt);
+  const allowed = access.filter((entry) => entry.granted).length;
+  const cells = [
+    ['Workflow', report.workflow?.name || 'ScalePad Migration Utility'],
+    ['Source', report.sourceProduct || '—'],
+    ['Destination', report.destinationProduct || '—'],
+    ['Run status', report.finalRunStatus || '—'],
+    ['Completed', count(report.completedRecords)],
+    ['Failed', count(report.failedRecords)],
+    ['Skipped', count(report.skippedRecords)],
+    ['Migration notes', count(report.issueSummary?.total ?? report.migrationNotes?.length)],
+    ['Source access', access.length ? allowed + '/' + access.length + ' allowed' : '—'],
+    ['Extension', report.extensionVersion || '—'],
+  ];
+  return h('div', { class: 'card report-summary' },
+    h('div', { class: 'report-summary-grid' }, ...cells.map(([label, value]) => h('div', { class: 'report-summary-cell' }, h('span', { class: 'muted small', text: label }), h('strong', { text: value })))),
+    h('p', { class: 'field-help report-size', text: 'Report size · ' + window.ScalePadDiagnostics.formatBytes(size) }));
+}
+
+function reportHeader(title, close) {
+  return h('header', { class: 'help-head' },
+    h('div', {}, h('span', { class: 'eyebrow', text: 'Support' }), h('h2', { text: title })),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close report', onclick: close }, icon('close')));
+}
+
+function openReportProblem(context = {}) {
+  document.querySelector('.help-drawer')?.remove();
+  const drawer = h('div', { class: 'help-drawer report-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Report a problem' });
+  const close = () => { drawer.classList.remove('is-open'); setTimeout(() => drawer.remove(), 180); };
+  const draft = {
+    comment: '',
+    trying: context.whatTryingToDo || diagnosticContext(context).workflow?.name || 'Use the ScalePad Migration Utility',
+    includeDiagnostics: true,
+    includeNames: false,
+  };
+  const comment = h('textarea', { class: 'input', rows: '5', required: true, placeholder: 'Tell us what you expected and what happened instead.', 'aria-label': 'What happened?' });
+  const trying = h('input', { class: 'input', type: 'text', value: draft.trying, 'aria-label': 'What were you trying to do?' });
+  const diagnosticBox = h('input', { type: 'checkbox', checked: true });
+  const namesBox = h('input', { type: 'checkbox' });
+  const preview = h('div', { class: 'report-preview' });
+  const errorSlot = h('div', { class: 'report-error' });
+  const sendButton = h('button', { class: 'btn btn-primary', type: 'button', disabled: true }, icon('external'), 'Send report');
+  const update = () => {
+    draft.comment = comment.value;
+    draft.trying = trying.value;
+    draft.includeDiagnostics = diagnosticBox.checked;
+    draft.includeNames = namesBox.checked;
+    const report = buildDiagnosticReport(draft, context);
+    preview.replaceChildren(reportSummary(report));
+    sendButton.disabled = !draft.comment.trim();
+    return report;
+  };
+  comment.addEventListener('input', update);
+  trying.addEventListener('input', update);
+  diagnosticBox.addEventListener('change', update);
+  namesBox.addEventListener('change', update);
+  const downloadButton = h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => { window.ScalePadDiagnostics.download(update()); showToast('Diagnostic file downloaded.'); } }, icon('doc'), 'Download diagnostic file');
+  sendButton.addEventListener('click', async () => {
+    update();
+    if (!draft.comment.trim()) { comment.focus(); return; }
+    sendButton.disabled = true;
+    sendButton.replaceChildren(icon('external'), 'Sending…');
+    errorSlot.replaceChildren();
+    try {
+      await refreshDiagnosticPermissions().catch(() => null);
+      const report = update();
+      await window.ScalePadDiagnostics.savePending(report);
+      const response = await send({ type: 'SUBMIT_DIAGNOSTIC_REPORT', report });
+      if (!response.ok || !response.data?.ok) throw new Error(response.error || response.data?.error || 'The report could not be sent.');
+      await window.ScalePadDiagnostics.clearPending();
+      const sentReport = { ...report, reportId: response.data.reportId, createdAt: response.data.createdAt };
+      const copy = h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => copyText(sentReport.reportId) }, icon('copy'), 'Copy report ID');
+      const download = h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => { window.ScalePadDiagnostics.download(sentReport); showToast('Diagnostic file downloaded.'); } }, icon('doc'), 'Download a copy');
+      const panel = drawer.querySelector('.report-panel');
+      panel.replaceChildren(reportHeader('Report sent', close), h('div', { class: 'report-body' },
+        h('div', { class: 'callout callout-success' }, icon('check'), h('div', {}, h('strong', { text: 'Report sent' }), h('p', { class: 'small', text: 'Your diagnostic report was delivered to support.' }))),
+        h('div', { class: 'card report-id-card' }, h('span', { class: 'muted small', text: 'Report ID' }), h('strong', { text: sentReport.reportId }), h('span', { class: 'muted small', text: formatDate(sentReport.createdAt) })),
+        h('div', { class: 'btn-row report-actions' }, copy, download),
+        h('button', { class: 'btn btn-primary btn-block', type: 'button', onclick: close }, 'Close')));
+    } catch (error) {
+      sendButton.disabled = false;
+      sendButton.replaceChildren(icon('external'), 'Try again');
+      errorSlot.replaceChildren(h('div', { class: 'callout callout-danger' }, icon('alert'), h('div', {}, h('strong', { text: 'Report not sent' }), h('p', { class: 'small', text: (error.message || 'The report could not be delivered.') + ' Your local diagnostic file is still available.' }))));
+    }
+  });
+  const panel = h('aside', { class: 'help-panel report-panel' },
+    reportHeader('Report a problem', close),
+    h('div', { class: 'report-body' },
+      h('p', { class: 'muted', text: 'Send a short explanation with a sanitized snapshot of the current workflow.' }),
+      h('label', { class: 'field-label', text: 'What happened?' }), comment,
+      h('label', { class: 'field-label', text: 'What were you trying to do?' }), trying,
+      h('label', { class: 'check-row report-check' }, diagnosticBox, h('span', {}, h('strong', { text: 'Include diagnostic details' }), h('small', { class: 'field-help', text: 'Technical run information is included. Secrets, tokens, cookies, and passwords are always removed.' }))),
+      h('label', { class: 'check-row report-check' }, namesBox, h('span', {}, h('strong', { text: 'Include identifiable record names' }), h('small', { class: 'field-help', text: 'May include customer names and record labels to help reproduce the issue.' }))),
+      h('h3', { class: 'report-section-title', text: 'Review' }), preview, errorSlot,
+      h('div', { class: 'btn-row report-actions' }, downloadButton, sendButton),
+      h('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: close }, 'Cancel')));
+  drawer.append(h('div', { class: 'help-scrim', onclick: close }), panel);
+  document.body.appendChild(drawer);
+  update();
+  refreshDiagnosticPermissions().then(() => update()).catch(() => {});
+  window.ScalePadDiagnostics.pending().then((pending) => {
+    if (!pending || draft.comment) return;
+    comment.value = pending.userComment || '';
+    trying.value = pending.whatTryingToDo || draft.trying;
+    diagnosticBox.checked = pending.diagnosticEvents?.length > 0;
+    namesBox.checked = !!pending.includeIdentifiableRecordNames;
+    update();
+  });
+  drawer.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+  requestAnimationFrame(() => { drawer.classList.add('is-open'); comment.focus(); });
 }
 
 // ---------- shell: one bottom bar for every mini app ----------
@@ -345,7 +633,14 @@ function renderJobStrip() {
   const job = currentJob();
   if (job) {
     const p = job.read();
-    if (!p.running && !job.finished) job.finished = Date.now();
+    if (!p.running && !job.finished) {
+      job.finished = Date.now();
+      const status = p.tone === 'failed' ? 'failed' : p.tone === 'warn' ? 'partial' : 'completed';
+      window.ScalePadDiagnostics?.finish(status, {
+        message: p.status || 'Workflow ' + status + '.',
+        counters: { total: p.total || 0, completed: p.done || 0 },
+      });
+    }
     const pct = p.total ? Math.round((Math.min(p.done, p.total) / p.total) * 100) : (p.running ? 5 : 100);
     const onDetails = !!job.isOpen?.();
     const key = job.id + '|' + job.started + '|' + onDetails + '|' + !!p.running;
@@ -356,6 +651,7 @@ function renderJobStrip() {
         h('small', { 'aria-live': 'polite' }),
         h('div', { class: 'job-actions' },
           onDetails ? '' : h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => job.openDetails() }, 'Details'),
+          !p.running && (p.tone === 'failed' || p.tone === 'warn') ? h('button', { class: 'btn btn-secondary btn-sm', type: 'button', onclick: () => openReportProblem({ workflow: { id: job.id, name: job.title }, error: p.status || 'The workflow needs attention.' }) }, 'Report a problem') : '',
           p.running ? '' : h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss ' + job.title + ' status', 'data-tip': 'Dismiss', onclick: () => { job.dismissed = true; renderJobStrip(); } }, icon('close'))),
         h('div', { class: 'progress', role: 'progressbar', 'aria-label': job.title + ' progress', 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('span', {})));
     }
@@ -389,6 +685,7 @@ function syncBarHeight() {
 function startJob(id, { title, read, openDetails, isOpen }) {
   const existing = shell.jobs.get(id);
   if (existing && existing.read().running) { showToast(title + ' is already running.'); return false; }
+  window.ScalePadDiagnostics?.start({ workflowId: id, workflowName: title, runTrigger: 'user' });
   shell.jobs.set(id, { id, title, read, openDetails, isOpen, started: Date.now(), finished: 0, dismissed: false });
   renderShellBar();
   return true;
@@ -1286,6 +1583,7 @@ function renderIssues() {
           })),
           h('div', { class: 'issue-actions' },
             h('button', { class: 'link-btn', type: 'button', onclick: () => goToIssue(area, entries[0].where) }, 'Open in migration'),
+            h('button', { class: 'link-btn', type: 'button', onclick: () => openReportProblem({ workflow: { id: area, name: ISSUE_AREAS[area]?.label || area }, error: entries.map((entry) => entry.detail).join(' | ') }) }, 'Report a problem'),
             h('button', { class: 'link-btn muted-link', type: 'button', onclick: async () => { setItemIssues(area, item, []); await saveIssues(); } }, 'Dismiss')));
       }))),
     autoSection);
@@ -3571,6 +3869,7 @@ async function refreshContext({ silent = false } = {}) {
 }
 
 async function recordEvent(label, detail) {
+  window.ScalePadDiagnostics?.record({ eventType: 'user_action', stepName: label, message: detail || '' });
   const response = await send({ type: 'RECORD_SIDE_PANEL_EVENT', tabId: state.tab?.id, event: { label, detail } });
   if (response.ok) {
     state.data = response.data;
@@ -3578,12 +3877,11 @@ async function recordEvent(label, detail) {
 }
 
 async function loadAccess() {
+  const snapshot = await refreshDiagnosticPermissions();
   for (const source of SOURCES) {
-    // A source that isn't built has no host permission in the manifest, so there is nothing to check.
-    if (source.status === 'planned') { state.access[source.id] = false; continue; }
-    if (source.alwaysGranted) { state.access[source.id] = true; continue; }
-    const response = await send({ type: 'GET_VENDOR_ACCESS', origins: source.origins });
-    state.access[source.id] = !!response.data?.granted;
+    const detail = snapshot.sourceAccess.find((entry) => entry.sourceId === source.id);
+    // A source that isn't built has no host permission to request yet.
+    state.access[source.id] = !!detail?.granted;
   }
 }
 
@@ -3593,10 +3891,13 @@ async function requestAccess(source) {
     chrome.permissions.request({ origins: source.origins }, (result) => resolve(!chrome.runtime.lastError && !!result));
   });
   if (!granted) {
+    window.ScalePadDiagnostics?.record({ eventType: 'permission_request_denied', severity: 'warning', stepName: 'request_access', message: 'Page access was not granted for ' + source.name + '.', metadata: { source: source.id } });
     showToast('Page access was not granted for ' + source.name + '.');
     return false;
   }
   state.access[source.id] = true;
+  await refreshDiagnosticPermissions();
+  window.ScalePadDiagnostics?.record({ eventType: 'permission_request_granted', stepName: 'request_access', message: source.name + ' page access allowed.', metadata: { source: source.id } });
   showToast(source.name + ' page access allowed.');
   if (state.view === 'settings') renderSettings();
   if (state.view === 'source') renderSource();
@@ -5490,6 +5791,7 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 
 (async function init() {
+  await window.ScalePadDiagnostics.restore();
   await loadIssues();
   await loadPrefs();
   renderFooter();

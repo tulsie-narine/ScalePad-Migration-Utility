@@ -1,6 +1,7 @@
 importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js', 'lci.js', 'lci-migrate-bg.js');
 
 const API_BASE = 'https://api.scalepad.com';
+const DIAGNOSTIC_ENDPOINT = 'https://scalepad-migration-support.tulsie.workers.dev/api/v1/diagnostic-reports';
 const LMX_REQUEST_TIMEOUT_MS = 30000;
 const LMX_RETRY_DELAYS_MS = [500, 1200];
 
@@ -27,6 +28,20 @@ function reportMigrationProgress(message) {
 }
 
 // ---------- storage helpers ----------
+
+async function submitDiagnosticReport(report) {
+  const body = JSON.stringify(report || {});
+  if (body.length > 300000) throw new Error('The diagnostic report is too large to send. Download it and send it manually.');
+  const response = await fetch(DIAGNOSTIC_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+  });
+  let data = null;
+  try { data = await response.json(); } catch (_error) { /* handled below */ }
+  if (!response.ok || !data?.ok) throw new Error(data?.error || 'The diagnostic report could not be sent.');
+  return data;
+}
 
 async function getConfig() {
   const { apiKey, evaluateUserId } = await chrome.storage.local.get(['apiKey', 'evaluateUserId']);
@@ -3180,6 +3195,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const context = await requestSidePanelPageContext(tabId);
           const data = context ? await updateSidePanelPageContext(tabId, context) : await getSidePanelState(tabId);
           return sendResponse({ ok: true, data });
+        }
+        case 'SUBMIT_DIAGNOSTIC_REPORT': {
+          return sendResponse({ ok: true, data: await submitDiagnosticReport(message.report || {}) });
         }
         case 'SIDE_PANEL_PAGE_CONTEXT': {
           const tabId = message.tabId ?? _sender?.tab?.id;

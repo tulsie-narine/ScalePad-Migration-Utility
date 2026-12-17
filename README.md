@@ -91,6 +91,7 @@ Every tool has an in-app guide at the top of its page and a **Help** button that
 - **Migration workspace** (the welcome screen) shows whether ScalePad CS is connected, three ways to **Start a task** (*Migrate from another platform*, *Move between tenants*, *Manage client tools*), **Your shortcuts** (click **Edit** to choose up to six), and **Migration issues** when something needs a look.
 - **Apps** lists every tool by the ScalePad product it works in. Open **ScalePad CS**, **ControlMap** or **Quoter** to see its tools as *Migrate from*, *Move between tenants* and *Client tools*, or use **Browse by source platform**. **Search by tool, source or task** covers the whole catalogue: type *Vanta* to find *Vanta → ControlMap*.
 - **Help** opens the guides for the screen you're on. **Settings** (the gear) opens from anywhere, and its back link returns you to where you were, with your filters and scroll kept.
+- **Report a problem** is available from Help, failed or partial runs, and Migration issues. Add a short description, review the sanitized diagnostic snapshot—including migration notes and source-site permission status—and send it in a few clicks; identifiable record names are opt-in, and a download remains available if delivery fails.
 - **The bottom bar** holds the current screen's actions. While a migration runs, its progress and **Details** stay there on every screen, and a second start of the same run is refused.
 
 <br clear="right">
@@ -515,6 +516,7 @@ Every item is also collected in **Migration issues**: the number on the **Apps**
 - **The ScalePad API key** is stored only in this browser profile and is sent only to `api.scalepad.com`.
 - **Source apps are read-only.** Nothing in Propel, MyITProcess, Strategy Overview or Lifecycle Insights is changed. The Lifecycle Insights migration writes to ScalePad CS only with your API key; the report only reads ScalePad CS, and without an API key it reads through your signed-in `lm.scalepad.com` tab, borrowing that page's session in page memory only.
 - **Site access is opt-in.** Chrome asks before the utility can read each site, and you can remove access any time in `chrome://extensions`.
+- **Support reports are sanitized before delivery.** Secrets, tokens, cookies, passwords and URLs are redacted. Customer or record names are excluded unless the user explicitly opts in. Reports are sent through the support relay; the Mailgun key is never stored in the extension.
 
 ---
 
@@ -541,9 +543,11 @@ Every item is also collected in **Migration issues**: the number on the **Apps**
 ```text
 extension/
 ├── manifest.json               Chrome extension manifest (MV3)
+├── relay/                      Cloudflare Worker sources for external relays
 ├── icons/                      Extension and brand icons
 └── src/
     ├── sidepanel.html|css|js   Side panel: sources, shared migration engine, utilities
+    ├── diagnostics.js          Sanitized session capture, report preview and local backup
     ├── sources.js              Source and utility catalogue (add new sources here)
     ├── propel.js               Propel adapter and shared mapping/planning helpers
     ├── myitp.js                MyITProcess adapter

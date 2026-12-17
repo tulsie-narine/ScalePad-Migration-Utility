@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ScalePad Migration Utility",
-  "version": "1.18.2",
+  "version": "1.18.3",
   "description": "A browser-side workspace for migrating data from other platforms into ScalePad products.",
   "action": {
     "default_title": "Open ScalePad Migration Utility"
@@ -22,7 +22,8 @@
   ],
   "host_permissions": [
     "https://new.live.myitprocess.com/*",
-    "https://api.scalepad.com/*"
+    "https://api.scalepad.com/*",
+    "https://scalepad-migration-support.tulsie.workers.dev/*"
   ],
   "optional_host_permissions": [
     "https://*.strategyoverview.com/*",
