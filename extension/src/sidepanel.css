@@ -369,8 +369,6 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .btn-danger { background: var(--red-alert); color: #fff; }
 .btn-danger:hover { background: #9A3A1C; }
 .type-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.cleanup-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
-.cleanup-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--dark-matter); }
 .confirm-row { display: grid; grid-template-columns: 18px 1fr; gap: 10px; align-items: start; margin-top: 8px; font-size: 13px; }
 .confirm-row input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--red-alert); }
 /* ControlMap sync */

@@ -3578,11 +3578,14 @@ function renderCleanupSelect() {
           allOn ? (q ? 'Clear matching' : 'Clear all') : (q ? 'Select all ' + rows.length + ' matching' : 'Select all ' + rows.length));
       })() : ''),
     h('div', { class: 'cleanup-search client-search' }, search),
-    h('div', { class: 'client-list' }, ...rows.slice(0, c.limit).map((client) => {
+    // Same pick-list rows as the tenant migration client picker, so both read as one app.
+    h('div', { class: 'pick-list' }, ...rows.slice(0, c.limit).map((client) => {
       const box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + client.name });
       box.checked = c.selected.has(client.id);
       box.addEventListener('change', () => { box.checked ? c.selected.add(client.id) : c.selected.delete(client.id); rerenderCleanup(); });
-      return h('label', { class: 'review-item cleanup-row' + (box.checked ? ' is-selected' : '') }, box, h('strong', { text: client.name }));
+      return h('label', { class: 'pick-row is-plain' },
+        h('span', { class: 'pick-check' }, box),
+        h('span', { class: 'pick-main' }, h('span', {}, h('strong', { text: client.name }))));
     })),
     rows.length > c.limit ? h('button', { class: 'btn btn-ghost btn-block', type: 'button', onclick: () => { c.limit += CLEANUP_PAGE; rerenderCleanup(); } },
       'Show ' + Math.min(CLEANUP_PAGE, rows.length - c.limit) + ' more of ' + (rows.length - c.limit)) : '');
@@ -3622,7 +3625,7 @@ function renderCleanupConfirm() {
       h('h2', { text: 'Preview' }),
       h('button', { class: 'link-btn', type: 'button', onclick: () => { c.preview = null; rerenderCleanup(); } }, 'Back to selection')),
     h('div', { class: 'client-list' }, ...c.preview.map((e) => h('div', { class: 'review-item' },
-      h('div', { class: 'client-top' }, h('strong', { text: e.name }), h('span', { class: 'chip ' + (previewTotal(e) ? 'chip-danger' : 'chip-neutral'), text: previewTotal(e) + ' records' })),
+      h('div', { class: 'client-top' }, h('span', { class: 'review-main' }, h('strong', { text: e.name })), h('span', { class: 'chip ' + (previewTotal(e) ? 'chip-danger' : 'chip-neutral'), text: previewTotal(e) + ' records' })),
       e.error ? h('p', { class: 'q-error', text: e.error }) : h('p', { class: 'muted small', text: Object.entries(e.counts)
         .map(([t, v]) => CLEANUP_TYPE_LABELS[t] + ' ' + (typeof v === 'number' ? v : 'error')).join(' · ') })))),
     h('section', { class: 'card', style: 'margin-top:14px' },
