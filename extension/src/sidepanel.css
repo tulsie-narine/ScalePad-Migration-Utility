@@ -1,6 +1,14 @@
 /* ScalePad Migration Utility — side panel
    Palette: ScalePad brand (Dark Matter, Oxygen, Atmosphere, Radar, Red Alert, Solar Flare).
-   Type: Inter (system fallback). Base 14px, nothing below 12px except badges (11px). */
+   Type: Inter, bundled in fonts/ (system fallback). Base 14px, nothing below 12px except badges (11px). */
+
+@font-face {
+  font-family: Inter;
+  src: url("fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   color-scheme: light;
