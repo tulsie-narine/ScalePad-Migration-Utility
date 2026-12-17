@@ -145,9 +145,9 @@ window.SCALEPAD_PRODUCTS = [
 
 // The jobs an operator comes to do. Every source and utility names one; Welcome and the product pages group by them.
 window.CATALOG_TASKS = [
-  { id: 'migrate', name: 'Migrate from', start: 'Migrate from another platform', startSub: 'From MyITProcess, Vanta and more', icon: 'database' },
-  { id: 'tenant', name: 'Move between tenants', start: 'Move between tenants', startSub: 'Within ScalePad CS or ControlMap', icon: 'swap' },
-  { id: 'client-tools', name: 'Client tools', start: 'Manage client tools', startSub: 'Clean up, sync and PSA handoffs', icon: 'wrench' },
+  { id: 'migrate', name: 'Migrate from', start: 'Migrate from another platform', startSub: 'Bring data from MyITProcess, Vanta, Drata, Propel, Strategy Overview and other supported sources', icon: 'database' },
+  { id: 'tenant', name: 'Move between tenants', start: 'Move between tenants', startSub: 'Copy data between ScalePad CS or ControlMap tenants', icon: 'swap' },
+  { id: 'client-tools', name: 'Client tools', start: 'Manage client tools', startSub: 'Open client clean up, template response types, workstream sync or Send to Account Manager', icon: 'wrench' },
 ];
 
 window.SCALEPAD_UTILITIES = [

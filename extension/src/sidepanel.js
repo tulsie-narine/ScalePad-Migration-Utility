@@ -3630,6 +3630,7 @@ function renderCleanupConfirm() {
         .map(([t, v]) => CLEANUP_TYPE_LABELS[t] + ' ' + (typeof v === 'number' ? v : 'error')).join(' · ') })))),
     h('section', { class: 'card', style: 'margin-top:14px' },
       h('h2', { class: 'card-title', text: 'Confirm deletion of ' + grand + ' records' }),
+      h('p', { class: 'muted small', text: c.preview.length + (c.preview.length === 1 ? ' client' : ' clients') + ' · ' + [...c.types].map((t) => CLEANUP_TYPE_LABELS[t]).join(', ') }),
       h('label', { class: 'confirm-row' }, ack, 'I understand these records will be permanently deleted from ScalePad CS.'),
       h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Type DELETE to confirm' }), typed)));
 }

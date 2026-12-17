@@ -1,6 +1,8 @@
 /* ScalePad Migration Utility — side panel
-   Palette: ScalePad brand (Dark Matter, Oxygen, Atmosphere, Radar, Red Alert, Solar Flare).
-   Type: Inter, bundled in fonts/ (system fallback). Base 14px, nothing below 12px except badges (11px). */
+   One design system for every mini app. Tokens live in :root (--color-*, --radius-*, --space-*);
+   the type roles and shared components are normalised in "Design system" at the end of this file.
+   Width: 320px minimum, 380px reference, 480px tested maximum. One scroll column, one shared bottom bar.
+   Type: Inter, bundled in fonts/ (system fallback). Base 14px, nothing below 12px except pills (11px). */
 
 @font-face {
   font-family: Inter;
@@ -12,42 +14,78 @@
 
 :root {
   color-scheme: light;
-  --dark-matter: #0A1C2B;
-  --oxygen: #F5F5F5;
+
+  /* ---- Design tokens (the one source for every mini app) ---- */
+  --color-page: #F4F6F7;
+  --color-surface: #FFFFFF;
+  --color-ink: #0B1F2A;
+  --color-muted: #65727A;          /* 4.9:1 on surface, 4.6:1 on page */
+  --color-border: #D9E0E3;
+  --color-border-strong: #C3CDD1;  /* inputs and secondary buttons */
+  --color-primary: #0B1F2A;
+  --color-primary-hover: #1B3443;
+  --color-teal: #1C9A72;           /* connected, allowed, success: dots, fills, borders */
+  --color-teal-ink: #12704F;       /* teal text on teal-surface, 5.4:1 */
+  --color-teal-surface: #E6F4EF;
+  --color-amber: #F4B400;          /* attention, partial, in progress: dots, fills, borders */
+  --color-amber-ink: #7A5800;      /* amber text on amber-surface */
+  --color-amber-surface: #FFF4D6;
+  --color-red: #D14343;            /* destructive only: white text on it is 4.6:1 */
+  --color-red-ink: #A8302F;        /* red text on red-surface, 5.7:1 */
+  --color-red-surface: #FCE7E7;
+  --color-info-ink: #1B4E78;
+  --color-info-surface: #E5EEF6;
+  --color-neutral-surface: #ECEFF1;
+  --color-focus: #226093;
+
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-pill: 999px;
+  --spacing-unit: 8px;             /* every gap is 8, 16, 24 or 32 */
+  --space-1: 8px; --space-2: 16px; --space-3: 24px; --space-4: 32px;
+  --panel-padding: 12px;
+  --control-height: 40px;
+  --shadow-float: 0 6px 20px rgba(11,31,42,.10);  /* floating elements only */
+
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  /* ---- Older names, kept so every screen reads the tokens above ---- */
+  --dark-matter: var(--color-ink);
+  --oxygen: var(--color-neutral-surface);
   --moon-rock: #7E8081;
-  --atmosphere: #489D7E;
-  --radar: #226093;
+  --atmosphere: var(--color-teal);
+  --radar: var(--color-focus);
   --lunar: #3F96B4;
-  --red-alert: #BB4A26;
-  --solar-flare: #EBA900;
+  --red-alert: var(--color-red);
+  --solar-flare: var(--color-amber);
 
-  --bg: #F1F2F3;            /* panel canvas: off-white grey */
-  --surface: #FFFFFF;       /* cards */
-  --surface-2: #F7F8F8;     /* inset / hover */
+  --bg: var(--color-page);
+  --surface: var(--color-surface);
+  --surface-2: #F7F9FA;
   --rail: #FAFAFA;
-  --line: #E1E4E6;
-  --line-strong: #CBD1D5;
-  --text: var(--dark-matter);
-  --text-2: #4B5864;        /* Dark Matter tint, 7:1 on white */
-  --text-3: #6B7680;        /* 4.6:1 on white — 12px min */
-  --primary: var(--dark-matter);
-  --primary-hover: #1C3346;
-  --focus: var(--radar);
+  --line: var(--color-border);
+  --line-strong: var(--color-border-strong);
+  --text: var(--color-ink);
+  --text-2: #4A5860;
+  --text-3: var(--color-muted);
+  --primary: var(--color-primary);
+  --primary-hover: var(--color-primary-hover);
+  --focus: var(--color-focus);
 
-  --success-bg: #E6F3EE; --success-fg: #2D7259;
-  --info-bg: #E5EEF6;    --info-fg: #1B4E78;
-  --warn-bg: #FDF4DC;    --warn-fg: #7A5800;
-  --danger-bg: #F8E6E0;  --danger-fg: #9A3A1C;
-  --neutral-bg: #ECEEF0; --neutral-fg: #4B5864;
+  --success-bg: var(--color-teal-surface);    --success-fg: var(--color-teal-ink);
+  --info-bg: var(--color-info-surface);       --info-fg: var(--color-info-ink);
+  --warn-bg: var(--color-amber-surface);      --warn-fg: var(--color-amber-ink);
+  --danger-bg: var(--color-red-surface);      --danger-fg: var(--color-red-ink);
+  --neutral-bg: var(--color-neutral-surface); --neutral-fg: #4A5860;
 
-  --r-sm: 8px; --r-md: 12px; --r-lg: 16px;
-  --shadow-1: 0 1px 2px rgba(10,28,43,.06);
-  --shadow-2: 0 6px 20px rgba(10,28,43,.10);
+  --r-sm: var(--radius-control); --r-md: var(--radius-card); --r-lg: 16px;
+  --shadow-1: none;
+  --shadow-2: var(--shadow-float);
   --rail-w: 60px;
 
-  font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.4;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -858,3 +896,178 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .home-issues { margin-top: 16px; }
 .reset-link { margin: 12px 2px 0; }
 #appsBody .list-empty { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); margin-top: 12px; }
+
+/* =====================================================================
+   Design system (1.25): one visual language for every mini app.
+   Everything below reads the tokens in :root and overrides the older,
+   per-screen sizes above, so new screens get it by using these classes:
+   AppHeader .app-header · Breadcrumb .crumbs / .back-link · PageIntro .home-head / .screen-head / .page-head
+   SectionHeading .list-head / .settings-group h2 · GuideDisclosure .g-card · SurfaceCard .card
+   DividedList .nav-list / .pick-list · ListRow .nav-row / .pick-row · ProductIcon .prod-mark · SourceLogo .src-mark
+   StatusPill .chip · SearchField .search-field · SegmentedControl .seg · SelectField / TextField .input
+   PrimaryButton .btn-primary · SecondaryButton .btn-secondary · DestructiveButton .btn-danger
+   WarningBanner .callout · EmptyState .list-empty / .hint-card · SharedActionBar .shell-bar · ProgressIndicator .progress
+   ===================================================================== */
+
+body { font-family: var(--font-sans); line-height: 1.4; background: var(--color-page); color: var(--color-ink); }
+.main { padding: var(--panel-padding) var(--panel-padding) var(--space-3); }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* ---- AppHeader: wordmark, Apps (+ count), Help, Settings ---- */
+.app-header { height: 56px; padding: 0 var(--space-1) 0 var(--panel-padding); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+.header-actions { gap: 2px; }
+.hdr-btn { gap: 6px; height: var(--control-height); padding: 0 8px; border-radius: var(--radius-control); font-size: 14px; font-weight: 600; color: var(--color-ink); }
+.hdr-btn:hover, .hdr-btn.is-active { background: var(--color-neutral-surface); }
+.hdr-apps .hdr-btn { padding-right: 6px; }
+/* Labels show from the 380px reference width; below it Help and Settings are icon-only (aria-label + tooltip). */
+.brand img { height: 16px; }
+.app-header { gap: 8px; }
+.header-actions { gap: 0; }
+.hdr-btn { padding: 0 6px; }
+.brand { min-height: var(--control-height); }
+@media (min-width: 380px) {
+  .hdr-btn.is-narrow-icon { width: auto; padding: 0 6px; }
+  .hdr-btn.is-narrow-icon .hdr-label { display: inline; }
+}
+/* With an issue count beside Apps there is no room for both labels: Help goes icon-only first. */
+@media (max-width: 439px) {
+  .app-header:has(#issuesBadge:not([hidden])) #helpBtn { width: var(--control-height); padding: 0; justify-content: center; }
+  .app-header:has(#issuesBadge:not([hidden])) #helpBtn .hdr-label { display: none; }
+}
+@media (max-width: 379px) {
+  .app-header { padding: 0 4px 0 var(--panel-padding); }
+  .hdr-btn.is-narrow-icon { width: var(--control-height); padding: 0; justify-content: center; }
+  .hdr-btn.is-narrow-icon .hdr-label { display: none; }
+}
+@media (max-width: 359px) {
+  .hdr-btn { font-size: 14px; }
+  .hdr-btn.is-narrow-icon { width: var(--control-height); }
+}
+.issues-badge { background: var(--color-amber); color: var(--color-ink); }
+.issues-badge.is-error { background: var(--color-red); color: #fff; }
+
+/* ---- Breadcrumb ---- */
+.crumbs { gap: 6px; margin: 0 0 var(--space-1); font-size: 13px; color: var(--color-muted); }
+.crumb-link, .back-link { color: var(--color-teal-ink); font-size: 13px; font-weight: 600; }
+.back-link { min-height: 32px; }
+
+/* ---- PageIntro: page heading 22/700/1.2, short description 13px ---- */
+.home-head h1, .screen-head h1, .page-head h1, .detail-head h1, .hero h1, .screen-title {
+  font-size: 22px; font-weight: 700; line-height: 1.2; letter-spacing: -.01em; overflow-wrap: anywhere;
+}
+.screen-title { margin: 0 0 var(--space-1); }
+.page-head { padding: 0 2px var(--space-2); }
+.page-head h1 { margin: 2px 0 4px; }
+.home-head, .screen-head { padding: 0 2px var(--space-1); }
+.screen-head .screen-sub, .page-head p, .hero p, .detail-head p { font-size: 13px; line-height: 1.35; color: var(--color-muted); }
+.eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--color-muted); }
+.conn-line { font-size: 13px; color: var(--color-muted); }
+.conn-dot { background: #A3AEB4; }
+.conn.ok .conn-dot { background: var(--color-teal); }
+.conn.warn .conn-dot { background: var(--color-amber); }
+.conn.bad .conn-dot { background: var(--color-red); }
+
+/* ---- SectionHeading 16/700/1.3 · Card heading 14/700 ---- */
+.list-head h2, .apps-group, .settings-group h2, .review-toolbar h2, .section-head h2, .help-head h2, .util-group-title {
+  font-size: 16px; font-weight: 700; line-height: 1.3;
+}
+.list-head { margin: var(--space-3) 2px var(--space-1); }
+#homeBody .list-head, #appsBody .list-head { margin: var(--space-3) 2px var(--space-1); }
+.list-head span { font-size: 13px; color: var(--color-muted); }
+.review-toolbar { margin: var(--space-2) 2px var(--space-1); flex-wrap: wrap; }
+.card-title, .card-head h2, .step-title strong, .issue-group-head h2 { font-size: 14px; font-weight: 700; line-height: 1.3; }
+
+/* ---- SurfaceCard: white, subtle border, no shadow ---- */
+.card, .step-section, .source-card, .utility-card, .exp-tile, .g-step.is-open { box-shadow: none; }
+.card { padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.card + .card, .card + .step-section, .step-section + .card { margin-top: var(--space-1); }
+.card p { font-size: 13px; line-height: 1.35; }
+.source-card:hover { box-shadow: none; transform: none; border-color: var(--color-border-strong); }
+.source-card.is-detected, .exp-tile.is-selected { box-shadow: 0 0 0 2px var(--color-teal-surface); }
+
+/* ---- DividedList + ListRow: 14/600 title, 12px supporting line, long names wrap ---- */
+.nav-list, .pick-list { border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.nav-list + .nav-list { margin-top: var(--space-1); }
+.nav-row + .nav-row, .pick-row + .pick-row { border-top: 1px solid var(--color-border); }
+.nav-text strong, .pick-main strong, .source-card strong, .utility-card strong { font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.nav-text small, .pick-main small, .source-card small { font-size: 12px; line-height: 1.35; color: var(--color-muted); }
+.nav-row:hover, .pick-main:hover { background: var(--surface-2); }
+.nav-row:focus-visible { outline-offset: -2px; }
+.nav-row .reorder-btns .icon-btn { width: var(--control-height); height: var(--control-height); }
+
+/* ---- StatusPill: teal connected/allowed, amber attention, red failure, gray not configured ---- */
+.chip { padding: 2px 8px; border-radius: var(--radius-pill); font-size: 11px; font-weight: 600; line-height: 18px; }
+.chip-success { background: var(--color-teal-surface); color: var(--color-teal-ink); }
+.chip-warn { background: var(--color-amber-surface); color: var(--color-amber-ink); }
+.chip-danger { background: var(--color-red-surface); color: var(--color-red-ink); }
+.chip-neutral { background: var(--color-neutral-surface); color: #4A5860; }
+
+/* ---- Buttons: 40px, 13–14px / 600 ---- */
+.btn { min-height: var(--control-height); padding: 8px var(--space-2); border-radius: var(--radius-control); font-size: 14px; font-weight: 600; }
+.btn-sm { min-height: var(--control-height); padding: 6px 12px; font-size: 13px; }
+.btn-block { margin-top: var(--space-1); }
+.btn-primary { background: var(--color-primary); color: #fff; }
+.btn-primary:hover { background: var(--color-primary-hover); }
+.btn-secondary { background: var(--color-surface); border-color: var(--color-border-strong); color: var(--color-ink); }
+/* Red is for irreversible actions only. */
+.btn-danger { background: var(--color-red); color: #fff; }
+.btn-danger:hover { background: #B83636; }
+.btn-danger-ghost { color: var(--color-red-ink); border-color: var(--color-red); background: var(--color-surface); }
+.btn-danger-ghost:hover { background: var(--color-red-surface); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 1; background: #E3E8EA; border-color: #E3E8EA; color: #6E7A80; cursor: not-allowed; }
+.link-btn { min-height: 32px; font-size: 13px; color: var(--color-focus); }
+.icon-btn { width: var(--control-height); height: var(--control-height); }
+
+/* ---- TextField / SelectField / SearchField ---- */
+.input { min-height: var(--control-height); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); font-size: 14px; }
+.input:focus { border-color: var(--color-focus); }
+.input::placeholder { color: var(--color-muted); }
+.search-field .input { min-height: var(--control-height); }
+.field-label { font-size: 13px; font-weight: 600; }
+.field-help { font-size: 12px; line-height: 1.35; color: var(--color-muted); }
+
+/* ---- SegmentedControl ---- */
+.seg { gap: 4px; padding: 4px; margin-bottom: var(--space-2); background: var(--color-neutral-surface); border-radius: var(--radius-control); }
+.seg-btn { min-height: 36px; border-radius: 6px; font-size: 13px; font-weight: 600; color: #4A5860; }
+.seg-btn.is-active { background: var(--color-surface); color: var(--color-ink); box-shadow: 0 0 0 1px var(--color-border); }
+.seg-accent .seg-btn { min-height: 36px; font-size: 13px; }
+.seg-accent .seg-btn.is-active { background: var(--color-ink); color: #fff; box-shadow: none; }
+.seg-accent .seg-btn.is-active b { color: rgba(255,255,255,.8); }
+.toggle-chip { min-height: 36px; padding: 4px 12px; border-color: var(--color-border-strong); border-radius: var(--radius-control); font-size: 13px; }
+.toggle-chip:has(input:checked) { border-color: var(--color-ink); background: #F7F9FA; }
+.toggle-chip input { width: 16px; height: 16px; accent-color: var(--color-ink); }
+.toggle-chip:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* ---- WarningBanner: icon + bold lead-in, never colour alone ---- */
+.callout { gap: var(--space-1); padding: 12px; border-radius: var(--radius-control); font-size: 13px; line-height: 1.4; border: 1px solid transparent; }
+.callout-warn { background: var(--color-amber-surface); color: var(--color-amber-ink); border-color: #F1D98F; }
+.callout-danger { background: var(--color-red-surface); color: var(--color-red-ink); border-color: #F2B8B8; }
+.callout-success { background: var(--color-teal-surface); color: var(--color-teal-ink); border-color: #B9E0D1; }
+.callout-info { background: var(--color-info-surface); color: var(--color-info-ink); border-color: #C6D8EA; }
+.callout-danger svg { color: var(--color-red); }
+
+/* ---- EmptyState ---- */
+.list-empty { padding: var(--space-2); color: var(--color-muted); font-size: 13px; }
+.hint-card { padding: 12px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-card); color: var(--color-muted); font-size: 13px; }
+
+/* ---- SharedActionBar + ProgressIndicator ---- */
+.shell-bar { gap: var(--space-1); padding: var(--panel-padding); border-top: 1px solid var(--color-border); box-shadow: 0 -4px 16px rgba(11,31,42,.05); }
+.job-strip strong { font-size: 14px; font-weight: 700; }
+.job-strip small { font-size: 12px; color: var(--color-muted); }
+.bar-info { font-size: 14px; font-weight: 600; }
+.bar-info small { font-weight: 400; color: var(--color-muted); }
+.bar-actions { gap: var(--space-1); }
+.bar-actions .btn { min-height: var(--control-height); padding: 8px var(--space-2); border-radius: var(--radius-control); font-size: 14px; }
+.progress { height: 6px; border-radius: 3px; background: var(--color-border); }
+.progress span { background: var(--color-teal); }
+.job-strip.is-failed .progress span { background: var(--color-red); }
+.job-strip.is-warn .progress span { background: var(--color-amber); }
+
+/* ---- Floating elements keep the one float shadow ---- */
+.toast, .tooltip, .help-panel, .exp-panel { box-shadow: var(--shadow-float); }
+.tooltip, .toast { background: var(--color-ink); }
+
+/* ---- Small controls keep a 40px target (32px for inline text links) ---- */
+.help-btn { width: var(--control-height); height: var(--control-height); }
+.g-done { min-height: 32px; padding: 4px 12px 4px 8px; }
+.back-btn { min-height: 32px; margin: 0 0 8px -6px; }
