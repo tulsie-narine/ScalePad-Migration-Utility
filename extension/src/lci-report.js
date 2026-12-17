@@ -104,6 +104,30 @@ async function lcirReadSp(reqs) {
 
 // ---------- setup ----------
 
+/**
+ * Backup client list, for accounts that never linked their clients in LCI's own Migrate Data to
+ * Lifecycle Manager tool: read every client in the LCI tenant and pair it with the ScalePad CS
+ * client of the same name. The pairs are a starting point the user can correct, not a mapping of
+ * record; the destination comes from the API key, so it is the account being migrated into even
+ * when LCI itself is linked to a different one.
+ */
+async function lcirLoadByName() {
+  if (!isConnected()) return { ok: false, error: 'Add a ScalePad CS API key in Settings to match clients by name.' };
+  const [lci, sp] = await Promise.all([
+    lcirReadLci({ mode: 'allClients' }),
+    send({ type: 'LIST_LMX_CLIENTS' }),
+  ]);
+  if (!lci.ok) return lci;
+  if (!sp.ok) return { ok: false, error: sp.error || 'Could not read the ScalePad CS clients.' };
+  const dest = (sp.data || []).map((x) => ({ id: x.id, name: x.label || x.name || x.id }));
+  // Inactive clients are left out: LCI tenants carry far more of them than live ones (PSA-synced
+  // shells, mostly), and migrating them is never the intent.
+  const all = lci.clients || [];
+  const live = all.filter((c) => c.active);
+  const { mappings, unmatched, ambiguous } = LCIR().pairClientsByName(live, dest);
+  return { ok: true, tenantId: lci.tenantId, mappings, unmatched, ambiguous, destCount: dest.length, lciCount: live.length, inactive: all.length - live.length, truncated: lci.truncated || 0 };
+}
+
 async function lcirLoadSetup() {
   const s = lcirState();
   s.loading = true;
@@ -130,15 +154,36 @@ async function lcirLoadSetup() {
     diag('load_clients_failed', 'error', 'ScalePad CS read failed: ' + sp.error, { failedSide: 'scalepad_cs', sessionExpired: !!sp.auth });
   } else {
     s.lastLoadError = null;
-    const count = (lci.mappings || []).length;
-    if (!count) load.warn('No clients are linked in Lifecycle Insights yet'); else load.finish(count + ' clients loaded');
-    if (!count) diag('load_clients_empty', 'warning', 'Lifecycle Insights returned 0 connected clients. Clients must be linked to ScalePad CS in LCI\u2019s own Migrate Data to Lifecycle Manager tool first.', { mappedClients: 0, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
-    else diag('load_clients_ok', 'info', count + ' mapped clients loaded.', { mappedClients: count, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
-    s.setup = { ...lci, sp: { ...sp.data, errors: sp.errors } };
-    const known = new Set(lci.mappings.map((m) => String(m.lci_tenant_company_id)));
+    let setup = lci;
+    let count = (lci.mappings || []).length;
+    // Nothing linked in LCI: fall back to the whole tenant, paired on name.
+    if (!count) {
+      const byName = await lcirLoadByName();
+      if (byName.ok && !byName.mappings.length) byName.error = 'Lifecycle Insights has no active clients to match.';
+      if (byName.ok && byName.mappings.length) {
+        setup = { ...lci, mappings: byName.mappings, byName: true, unmatched: byName.unmatched, ambiguous: byName.ambiguous, destCount: byName.destCount, lciCount: byName.lciCount, inactive: byName.inactive, truncated: byName.truncated };
+        count = byName.mappings.length;
+        const paired = byName.mappings.length - byName.unmatched.length;
+        load.finish(count + ' clients read from Lifecycle Insights · ' + paired + ' matched by name');
+        diag('load_clients_by_name', 'warning', 'Lifecycle Insights has no connected clients, so the backup list was used: ' + count + ' clients read from the tenant and ' + paired + ' paired with a ScalePad CS client of the same name.',
+          { mappedClients: 0, byNameClients: count, byNamePaired: paired, byNameUnmatched: byName.unmatched.length, byNameAmbiguous: (byName.ambiguous || []).length, byNameInactiveSkipped: byName.inactive, byNameTruncatedPages: byName.truncated, destClients: byName.destCount, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
+      } else {
+        load.warn('No clients are linked in Lifecycle Insights yet');
+        setup = { ...lci, byNameError: byName.error };
+        diag('load_clients_empty', 'warning', 'Lifecycle Insights returned 0 connected clients and the backup name match could not run: ' + byName.error,
+          { mappedClients: 0, byNameError: byName.error, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
+      }
+    } else {
+      load.finish(count + ' clients loaded');
+      diag('load_clients_ok', 'info', count + ' mapped clients loaded.', { mappedClients: count, historyRuns: (lci.history || []).length, tenantId: lci.tenantId || null });
+    }
+    s.setup = { ...setup, sp: { ...sp.data, errors: sp.errors } };
+    // Only clients with a destination are ticked; the rest wait for a pick.
+    const known = new Set(s.setup.mappings.map((m) => String(m.lci_tenant_company_id)));
+    const pairable = new Set(s.setup.mappings.filter((m) => m.lm_client_id).map((m) => String(m.lci_tenant_company_id)));
     s.selected = new Set([...s.selected].filter((id) => known.has(id)));
-    if (!s.selected.size) s.selected = new Set(known);
-    await recordEvent('Loaded Lifecycle Insights clients', lci.mappings.length + ' mapped clients');
+    if (!s.selected.size) s.selected = new Set(pairable);
+    await recordEvent('Loaded Lifecycle Insights clients', count + (s.setup.byName ? ' clients matched by name' : ' mapped clients'));
   }
   rerenderLcir();
 }
@@ -170,7 +215,7 @@ async function lcirStart() {
   const s = lcirState();
   const L = LCIR();
   const types = L.TYPES.map((t) => t.id).filter((t) => s.types.has(t));
-  const items = s.setup.mappings.filter((m) => s.selected.has(String(m.lci_tenant_company_id)))
+  const items = s.setup.mappings.filter((m) => s.selected.has(String(m.lci_tenant_company_id)) && m.lm_client_id)
     .sort((a, b) => String(a.lci_display_name).localeCompare(String(b.lci_display_name)));
   if (!items.length || !types.length) return;
   if (!startJob('lci-compare', {
@@ -377,6 +422,38 @@ function renderLcirHistory() {
       ? h('p', { class: 'muted small', text: 'Other runs: ' + Object.keys(by).filter((k) => ![...L.TYPES, ...L.ACCOUNT_TYPES].some((t) => t.history.includes(k))).join(', ') }) : '');
 }
 
+/**
+ * Where the client list came from, and what to do about it. Both tabs show this: Migrate is the tab
+ * the panel opens on, so the empty case has to explain itself there too.
+ */
+function renderLcirClientSource() {
+  const AR = '\u203a', RQ = '\u2019';
+  const s = lcirState();
+  const setup = s.setup;
+  if (!setup) return '';
+  if (setup.byName) {
+    const paired = setup.mappings.filter((m) => m.lm_client_id).length;
+    const waiting = setup.mappings.length - paired;
+    return h('div', { class: 'callout callout-info', style: 'margin-bottom:12px' }, icon('alert'),
+      h('div', {},
+        h('strong', { text: 'Matched by name. ' }),
+        'No clients are connected in Lifecycle Insights, so all ' + setup.mappings.length + ' clients in the Lifecycle Insights account were read instead and paired with the ScalePad CS client of the same name. ' + paired + ' matched' + (waiting ? ', ' + waiting + ' still need a client picked' : '') + '.',
+        h('p', { class: 'small', style: 'margin:6px 0 0', text: 'Check the pairs before migrating. For a mapping Lifecycle Insights keeps itself, open Migrate Data to Lifecycle Manager in Lifecycle Insights, connect the clients there and click Reload clients.' }),
+        (setup.ambiguous || []).length ? h('p', { class: 'small', style: 'margin:6px 0 0', text: (setup.ambiguous || []).length + ' name(s) match more than one ScalePad CS client and were left unpaired.' }) : '',
+        setup.inactive ? h('p', { class: 'small', style: 'margin:6px 0 0', text: setup.inactive + ' inactive client(s) in Lifecycle Insights were left out.' }) : '',
+        setup.truncated ? h('p', { class: 'small', style: 'margin:6px 0 0', text: 'Lifecycle Insights split its client list over ' + setup.truncated + ' pages and only the first was read, so some clients are missing. Report this with Help ' + AR + ' Report a problem.' }) : ''));
+  }
+  if (!setup.mappings.length) {
+    return h('div', { class: 'callout callout-warn', style: 'margin-bottom:12px' }, icon('alert'),
+      h('div', {}, h('strong', { text: 'No clients are linked in Lifecycle Insights' }),
+        h('p', { class: 'small', text: 'This list comes from Lifecycle Insights' + RQ + ' own client mapping, not from your API key. In Lifecycle Insights, open Migrate Data to Lifecycle Manager and connect each client to its ScalePad CS client, then click Reload clients.' }),
+        setup.byNameError
+          ? h('p', { class: 'small', text: 'The backup, matching clients by name, could not run: ' + setup.byNameError })
+          : h('p', { class: 'small', text: 'If you have already done that, use Help ' + AR + ' Report a problem and send the file to support.' })));
+  }
+  return '';
+}
+
 function renderLcirPicker() {
   const s = lcirState();
   const L = LCIR();
@@ -399,9 +476,10 @@ function renderLcirPicker() {
   };
   return h('section', { class: 'card' },
     h('h2', { class: 'card-title', text: 'Clients to compare' }),
-    !s.setup.mappings.length ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', {}, h('strong', { text: 'No clients are linked in Lifecycle Insights' }),
-      h('p', { class: 'small', text: 'This list comes from Lifecycle Insights’ own client mapping, not from your API key. In Lifecycle Insights, open Migrate Data to Lifecycle Manager and connect each client to its ScalePad CS client, then click Reload clients. If you have already done that, use Help › Report a problem and send the file to support.' }))) : '',
-    h('p', { class: 'muted small', text: s.setup.mappings.length + ' clients are linked in LCI’s migration mapping. Each is compared with the ScalePad CS client it’s linked to.' }),
+    renderLcirClientSource(),
+    h('p', { class: 'muted small', text: s.setup.byName
+      ? s.setup.mappings.filter((m) => m.lm_client_id).length + ' clients are paired by name. Each is compared with the ScalePad CS client it is paired with; the rest cannot be compared until a client is picked in Migrate.'
+      : s.setup.mappings.length + ' clients are linked in LCI’s migration mapping. Each is compared with the ScalePad CS client it’s linked to.' }),
     h('div', { class: 'type-grid' }, ...L.TYPES.map(typeChip)),
     h('p', { class: 'muted small', text: 'Recommendation and assessment templates are compared once for the whole account.' }),
     h('div', { class: 'lcir-search client-search' }, search),

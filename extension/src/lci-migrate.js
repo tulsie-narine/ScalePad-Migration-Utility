@@ -286,6 +286,7 @@ function renderLcimPanel() {
 
   out.push(h('section', { class: 'card' },
     h('h2', { class: 'card-title', text: 'Clients to migrate' }),
+    renderLcirClientSource(),
     h('p', { class: 'muted small', text: 'Pick the ScalePad CS client each one goes into. Clients with the same name are matched for you; your picks are remembered.' }),
     m.loadingClients ? h('p', { class: 'muted small', text: 'Loading ScalePad CS clients…' }) : '',
     m.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: m.error })) : '',
@@ -301,6 +302,7 @@ function renderLcimPanel() {
         for (const id of ids) allOn ? m.selected.delete(id) : m.selected.add(id);
         rerenderLcir();
       } }, list.every((x) => m.selected.has(String(x.lci_tenant_company_id))) ? 'Clear all' : (q ? 'Select all matching' : 'Select all'))) : '',
+    !list.length ? h('p', { class: 'muted small', text: s.setup.mappings.length ? 'No client matches the filter.' : 'No clients to migrate.' }) : '',
     h('div', { class: 'lcir-clients' }, ...list.map((x) => {
       const id = String(x.lci_tenant_company_id);
       const box = h('input', { type: 'checkbox', 'aria-label': 'Migrate ' + x.lci_display_name, disabled: running });

@@ -31,9 +31,11 @@
     if (!T) return { ok: false, error: 'Could not tell which Lifecycle Insights tenant you are signed in to.' };
     const API = 'https://p1.api.lifecycleinsights.io/v3/';
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const once = (path, body) => new Promise((resolve, reject) => {
+    // companyManager answers 200 with an empty body if ANY query parameter is present, so the
+    // cache-buster has to be skippable: pass bare for those reads.
+    const once = (path, body, bare) => new Promise((resolve, reject) => {
       const x = new XMLHttpRequest();
-      const url = API + path + (body ? '' : (path.includes('?') ? '&' : '?') + 'random=' + Math.random());
+      const url = API + path + (body || bare ? '' : (path.includes('?') ? '&' : '?') + 'random=' + Math.random());
       x.open(body ? 'POST' : 'GET', url);
       // Re-read the token on every call: LCI's app renews it in localStorage while it runs.
       x.setRequestHeader('Authorization', localStorage.getItem(key) || token);
@@ -50,9 +52,9 @@
       x.ontimeout = () => reject(Object.assign(new Error('Lifecycle Insights took too long to answer ' + path.split('?')[0]), { retry: true }));
       x.send(body ? JSON.stringify(body) : null);
     });
-    const call = async (path, body) => {
+    const call = async (path, body, bare) => {
       for (let attempt = 0; ; attempt++) {
-        try { return await once(path, body); } catch (e) {
+        try { return await once(path, body, bare); } catch (e) {
           if (!e.retry || attempt >= 3) throw e;
           await sleep(800 * (attempt + 1) * (attempt + 1));
         }
@@ -116,6 +118,31 @@
             ...pick(t, ['tenant_project_template_id', 'moniker', 'priority', 'description', 'labor_cost', 'materials_cost']),
             recurring: (t.project_contracts || []).map((c) => pick(c, ['vendor', 'account', 'description', 'cost', 'billing_cycle'])),
           })),
+        };
+      }
+
+      // Every client in the LCI tenant. The backup for accounts that never linked their clients in
+      // LCI's own Migrate Data to Lifecycle Manager tool, where clients/connected/list is empty.
+      if (args.mode === 'allClients') {
+        // One bare call: companyManager answers 200 with an empty body if it is given any query
+        // parameter at all, its own paging included, and it returns the whole tenant on one page.
+        const res = await call('tenant/' + T + '/companyManager', null, true);
+        const companies = res?.companies || [];
+        if (!res || !Array.isArray(res.companies)) return { ok: false, error: 'Lifecycle Insights did not return its client list.' };
+        const pages = Number(res.pageInfo?.totalPages) || 1;
+        return {
+          ok: true,
+          tenantId: T,
+          // Said plainly rather than silently dropping clients, if LCI ever starts paging this route.
+          truncated: pages > 1 ? pages : 0,
+          clients: companies
+            .filter((c) => c.tenant_company_id != null && String(c.company_name || '').trim())
+            .map((c) => ({
+              lci_tenant_company_id: c.tenant_company_id,
+              lci_display_name: String(c.company_name).trim(),
+              active: c.is_active !== undefined ? !!c.is_active : !!c.active_flag,
+              source: c.source || '',
+            })),
         };
       }
 
@@ -583,6 +610,40 @@
     return by;
   }
 
+/**
+ * Pairs LCI clients with ScalePad CS clients on name, for accounts with no mapping of their own.
+ * Rows come back shaped exactly like LCI's own mappings, so everything downstream is unchanged;
+ * an unpaired row carries an empty lm_client_id and is left for the user to pick by hand.
+ */
+  function pairClientsByName(lciClients, spClients) {
+    const byName = new Map();
+    const ambiguous = new Set();
+    for (const c of spClients || []) {
+      const k = normName(c.name);
+      if (!k) continue;
+      // Two destination clients with the same name can't be told apart: pair neither.
+      if (byName.has(k)) ambiguous.add(k); else byName.set(k, c);
+    }
+    const mappings = [];
+    const unmatched = [];
+    for (const c of lciClients || []) {
+      const k = normName(c.lci_display_name);
+      const dest = k && !ambiguous.has(k) ? byName.get(k) : null;
+      mappings.push({
+        lci_tenant_company_id: c.lci_tenant_company_id,
+        lci_display_name: c.lci_display_name,
+        lm_client_id: dest ? dest.id : '',
+        lm_display_name: dest ? dest.name : '',
+        active: c.active !== false,
+        source: c.source || '',
+        byName: true,
+      });
+      if (!dest) unmatched.push(c.lci_display_name);
+    }
+    mappings.sort((a, b) => String(a.lci_display_name).localeCompare(String(b.lci_display_name)));
+    return { mappings, unmatched, ambiguous: [...ambiguous] };
+  }
+
   function csvCell(v) {
     const s = v == null ? '' : String(v);
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -616,6 +677,6 @@
   root.LciReconcile = {
     LCI_API, TYPES, ACCOUNT_TYPES, CLASSES, CLASS_LABELS,
     lciPageRead, spPageRead, spAccountReqs, spClientReqs, spNotesReqs, meetingsNeedingNotes,
-    normName, compareType, compareClient, compareAccount, buildContext, historyByType, toCsv, countRows,
+    normName, pairClientsByName, compareType, compareClient, compareAccount, buildContext, historyByType, toCsv, countRows,
   };
 })(typeof self !== 'undefined' ? self : this);
