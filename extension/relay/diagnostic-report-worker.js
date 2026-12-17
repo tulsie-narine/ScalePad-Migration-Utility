@@ -86,6 +86,7 @@ async function sendMailgun(env, id, createdAt, report) {
     'Created: ' + createdAt,
     'Workflow: ' + workflow,
     'Status: ' + status,
+    'Reported by: ' + (report.reporter || '(not given)'),
     'Comment:',
     String(report.userComment || '(none)'),
     '',
@@ -97,6 +98,9 @@ async function sendMailgun(env, id, createdAt, report) {
   form.append('to', String(env.SUPPORT_TO));
   form.append('subject', subject);
   form.append('text', text);
+  // Replies go straight to the reporter when they gave an email address.
+  const replyTo = String(report.reporter || '').match(EMAIL_TEXT);
+  if (replyTo) form.append('h:Reply-To', replyTo[0]);
   form.append('attachment', new Blob([attachment], { type: 'application/json' }), 'diagnostic-' + id + '.json');
   const result = await fetch(base + '/v3/' + domain + '/messages', {
     method: 'POST',
@@ -120,6 +124,8 @@ async function handleReport(request, env) {
   const id = makeReportId();
   const createdAt = new Date().toISOString();
   const report = sanitize(incoming, 'report', incoming.includeIdentifiableRecordNames === true);
+  // The reporter typed their own name or email so support can reply: kept as given (older versions send none).
+  report.reporter = cleanText(incoming.reporter || '', true).replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
   try {
     await sendMailgun(env, id, createdAt, report);
     return json(request, { ok: true, reportId: id, createdAt: createdAt }, 202);

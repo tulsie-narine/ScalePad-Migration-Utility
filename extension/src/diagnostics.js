@@ -31,6 +31,8 @@
 
   function sanitize(value, key, includeNames) {
     if (SECRET_KEY.test(String(key || ''))) return '[REDACTED]';
+    // The reporter typed their own name or email so support can reply: never redacted.
+    if (key === 'reporter') return String(value == null ? '' : value).trim().slice(0, 200);
     if (typeof value === 'string') {
       if (!includeNames && /(^|[._])(email|userEmail|userName|clientName|recordName|tenantId|clientId|recordId|customerName)$/i.test(String(key || ''))) return '[REDACTED]';
       return redactText(value, includeNames).slice(0, 12000);
@@ -119,12 +121,13 @@
     return current ? sanitize(current, 'session', true) : null;
   }
 
-  function buildReport({ context = {}, userComment = '', whatTryingToDo = '', includeDiagnostics = true, includeIdentifiableRecordNames = false } = {}) {
+  function buildReport({ context = {}, reporter = '', userComment = '', whatTryingToDo = '', includeDiagnostics = true, includeIdentifiableRecordNames = false } = {}) {
     const session = snapshot();
     const manifest = chrome.runtime.getManifest();
     const report = {
       reportId: 'local-' + Date.now().toString(36),
       createdAt: timestamp(),
+      reporter: String(reporter),
       userComment: String(userComment),
       whatTryingToDo: String(whatTryingToDo),
       includeIdentifiableRecordNames: !!includeIdentifiableRecordNames,

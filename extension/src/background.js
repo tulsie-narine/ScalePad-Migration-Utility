@@ -3291,8 +3291,21 @@ async function lcirSpRead(reqs = []) {
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
+    busyMessages++;
     try {
       switch (message.type) {
+        case 'GET_UPDATE_STATUS':
+          return sendResponse({ ok: true, data: await updateStatus() });
+        case 'CHECK_FOR_UPDATE':
+          await checkForUpdate();
+          return sendResponse({ ok: true, data: await updateStatus() });
+        case 'APPLY_UPDATE': {
+          // This message counts itself; anything else in flight is a migration step still working.
+          if (busyMessages > 1) return sendResponse({ ok: false, error: 'A migration is still working. Let it finish, then update.' });
+          sendResponse({ ok: true });
+          setTimeout(() => chrome.runtime.reload(), 250);
+          return;
+        }
         case 'GET_CONFIG':
           return sendResponse({ ok: true, data: await getConfig() });
         case 'SET_API_KEY':
@@ -3612,7 +3625,70 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
     } catch (err) {
       return sendResponse({ ok: false, error: err.message || String(err) });
+    } finally {
+      busyMessages--;
+      if (!busyMessages) applyUpdateWhenIdle();
     }
   })();
   return true; // keep the message channel open for the async response
 });
+
+// ---------- updates from the Chrome Web Store ----------
+// Chrome downloads a new version on its own; with an onUpdateAvailable listener it waits for us to apply it.
+// It is applied straight away when no panel is open and nothing is running; otherwise the panel shows an
+// Update button, and it is applied when the last panel closes. Copies loaded unpacked never report one.
+const UPDATE_KEY = 'pendingUpdate';
+let busyMessages = 0;
+
+function versionNewer(a, b) {
+  const x = String(a || '').split('.').map(Number);
+  const y = String(b || '').split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  }
+  return false;
+}
+
+async function updateStatus() {
+  const current = chrome.runtime.getManifest().version;
+  const { [UPDATE_KEY]: pending } = await chrome.storage.local.get(UPDATE_KEY);
+  const fresh = pending && versionNewer(pending.version, current) ? pending : null;
+  if (pending && !fresh) await chrome.storage.local.remove(UPDATE_KEY);
+  return { current, version: fresh?.version || null, ready: !!fresh?.ready, checkedAt: fresh?.checkedAt || null };
+}
+
+async function checkForUpdate() {
+  if (typeof chrome.runtime.requestUpdateCheck !== 'function') return;
+  try {
+    const result = await chrome.runtime.requestUpdateCheck();
+    const status = result?.status || result;
+    if (status === 'update_available' && result?.version) {
+      const { [UPDATE_KEY]: pending } = await chrome.storage.local.get(UPDATE_KEY);
+      if (!pending || pending.version !== result.version) await chrome.storage.local.set({ [UPDATE_KEY]: { version: result.version, ready: false, checkedAt: new Date().toISOString() } });
+    }
+  } catch { /* throttled or offline: the next check tries again */ }
+}
+
+async function panelsOpen() {
+  try { return (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL', 'TAB', 'POPUP'] })).length > 0; }
+  catch { return true; }
+}
+
+async function applyUpdateWhenIdle() {
+  try {
+    const status = await updateStatus();
+    if (!status.ready || busyMessages || await panelsOpen()) return;
+    chrome.runtime.reload();
+  } catch { /* try again on the next quiet moment */ }
+}
+
+chrome.runtime.onUpdateAvailable.addListener(async (details) => {
+  await chrome.storage.local.set({ [UPDATE_KEY]: { version: details.version, ready: true, checkedAt: new Date().toISOString() } });
+  applyUpdateWhenIdle();
+});
+// The panel holds a port open; when the last one closes, a downloaded update goes in.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'side-panel') return;
+  port.onDisconnect.addListener(() => setTimeout(applyUpdateWhenIdle, 1000));
+});
+applyUpdateWhenIdle();

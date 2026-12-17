@@ -458,6 +458,7 @@ function diagnosticContext(extra = {}) {
 
 function buildDiagnosticReport(draft, extra = {}) {
   return window.ScalePadDiagnostics.buildReport({
+    reporter: draft.reporter,
     userComment: draft.comment,
     whatTryingToDo: draft.trying,
     includeDiagnostics: draft.includeDiagnostics,
@@ -472,6 +473,7 @@ function reportSummary(report) {
   const access = (report.sourceAccess || []).filter((entry) => entry.sourceBuilt);
   const allowed = access.filter((entry) => entry.granted).length;
   const cells = [
+    ['Reported by', report.reporter || '—'],
     ['Workflow', report.workflow?.name || 'ScalePad Migration Utility'],
     ['Source', report.sourceProduct || '—'],
     ['Destination', report.destinationProduct || '—'],
@@ -494,16 +496,23 @@ function reportHeader(title, close) {
     h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close report', onclick: close }, icon('close')));
 }
 
+// Who is reporting: asked once, then remembered in this browser profile for every later report.
+const REPORTER_KEY = 'reportReporter';
+function loadReporter() { return chrome.storage.local.get(REPORTER_KEY).then((r) => String(r?.[REPORTER_KEY] || '')).catch(() => ''); }
+function saveReporter(value) { return chrome.storage.local.set({ [REPORTER_KEY]: String(value || '').trim() }).catch(() => {}); }
+
 function openReportProblem(context = {}) {
   document.querySelector('.help-drawer')?.remove();
   const drawer = h('div', { class: 'help-drawer report-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Report a problem' });
   const close = () => { drawer.classList.remove('is-open'); setTimeout(() => drawer.remove(), 180); };
   const draft = {
+    reporter: '',
     comment: '',
     trying: context.whatTryingToDo || diagnosticContext(context).workflow?.name || 'Use the ScalePad Migration Utility',
     includeDiagnostics: true,
     includeNames: false,
   };
+  const reporter = h('input', { id: 'reportReporter', class: 'input', type: 'text', required: true, autocomplete: 'email', placeholder: 'Jane Smith or jane@example.com', 'aria-required': 'true', 'aria-describedby': 'reportReporterHelp' });
   const comment = h('textarea', { class: 'input', rows: '5', required: true, placeholder: 'Tell us what you expected and what happened instead.', 'aria-label': 'What happened?' });
   const trying = h('input', { class: 'input', type: 'text', value: draft.trying, 'aria-label': 'What were you trying to do?' });
   const diagnosticBox = h('input', { type: 'checkbox', checked: true });
@@ -512,15 +521,19 @@ function openReportProblem(context = {}) {
   const errorSlot = h('div', { class: 'report-error' });
   const sendButton = h('button', { class: 'btn btn-primary', type: 'button', disabled: true }, icon('external'), 'Send report');
   const update = () => {
+    draft.reporter = reporter.value.trim();
     draft.comment = comment.value;
     draft.trying = trying.value;
     draft.includeDiagnostics = diagnosticBox.checked;
     draft.includeNames = namesBox.checked;
     const report = buildDiagnosticReport(draft, context);
     preview.replaceChildren(reportSummary(report));
-    sendButton.disabled = !draft.comment.trim();
+    sendButton.disabled = !draft.comment.trim() || !draft.reporter;
     return report;
   };
+  let saveTimer = null;
+  reporter.addEventListener('input', () => { update(); clearTimeout(saveTimer); saveTimer = setTimeout(() => saveReporter(reporter.value), 400); });
+  reporter.addEventListener('change', () => saveReporter(reporter.value));
   comment.addEventListener('input', update);
   trying.addEventListener('input', update);
   diagnosticBox.addEventListener('change', update);
@@ -528,7 +541,9 @@ function openReportProblem(context = {}) {
   const downloadButton = h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => { window.ScalePadDiagnostics.download(update()); showToast('Diagnostic file downloaded.'); } }, icon('doc'), 'Download diagnostic file');
   sendButton.addEventListener('click', async () => {
     update();
+    if (!draft.reporter) { reporter.focus(); return; }
     if (!draft.comment.trim()) { comment.focus(); return; }
+    await saveReporter(draft.reporter);
     sendButton.disabled = true;
     sendButton.replaceChildren(icon('external'), 'Sending…');
     errorSlot.replaceChildren();
@@ -558,6 +573,8 @@ function openReportProblem(context = {}) {
     reportHeader('Report a problem', close),
     h('div', { class: 'report-body' },
       h('p', { class: 'muted', text: 'Send a short explanation with a sanitized snapshot of the current workflow.' }),
+      h('label', { class: 'field-label', for: 'reportReporter' }, 'Your name or email ', h('span', { class: 'req', 'aria-hidden': 'true', text: '*' })), reporter,
+      h('p', { id: 'reportReporterHelp', class: 'field-help', text: 'Required, so support can follow up with you. Remembered in this browser for next time.' }),
       h('label', { class: 'field-label', text: 'What happened?' }), comment,
       h('label', { class: 'field-label', text: 'What were you trying to do?' }), trying,
       h('label', { class: 'check-row report-check' }, diagnosticBox, h('span', {}, h('strong', { text: 'Include diagnostic details' }), h('small', { class: 'field-help', text: 'Technical run information is included. Secrets, tokens, cookies, and passwords are always removed.' }))),
@@ -568,6 +585,7 @@ function openReportProblem(context = {}) {
   drawer.append(h('div', { class: 'help-scrim', onclick: close }), panel);
   document.body.appendChild(drawer);
   update();
+  loadReporter().then((saved) => { if (saved && !reporter.value) { reporter.value = saved; update(); } });
   refreshDiagnosticPermissions().then(() => update()).catch(() => {});
   window.ScalePadDiagnostics.pending().then((pending) => {
     if (!pending || draft.comment) return;
@@ -578,7 +596,8 @@ function openReportProblem(context = {}) {
     update();
   });
   drawer.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
-  requestAnimationFrame(() => { drawer.classList.add('is-open'); comment.focus(); });
+  requestAnimationFrame(() => { drawer.classList.add('is-open'); (reporter.value ? comment : reporter).focus(); });
+  loadReporter().then((saved) => { if (saved && document.activeElement === reporter) comment.focus(); });
 }
 
 // ---------- shell: one bottom bar for every mini app ----------
@@ -5896,6 +5915,48 @@ document.addEventListener('focusin', (e) => { const t = e.target.closest('[data-
 document.addEventListener('focusout', hideTip);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); });
 
+// ---------- updates ----------
+// The background asks the Chrome Web Store for a newer version; when one is downloaded the header shows
+// an Update button that restarts the extension on it. Never while a migration or clean up is running.
+
+const updateUi = { version: null, ready: false };
+function anyJobRunning() {
+  for (const job of shell.jobs.values()) { try { if (job.read().running) return true; } catch { /* a closed screen */ } }
+  return false;
+}
+function renderUpdateButton() {
+  const btn = $('updateBtn');
+  if (!btn) return;
+  btn.hidden = !updateUi.version;
+  if (!updateUi.version) return;
+  const tip = updateUi.ready ? 'Version ' + updateUi.version + ' is ready. Restart to update' : 'Version ' + updateUi.version + ' is downloading';
+  btn.setAttribute('aria-label', 'Update available: version ' + updateUi.version + (updateUi.ready ? '. Restart to update.' : ', downloading.'));
+  btn.dataset.tip = tip;
+  btn.classList.toggle('is-ready', updateUi.ready);
+}
+function setUpdateStatus(res) {
+  if (!res?.ok) return;
+  updateUi.version = res.data?.version || null;
+  updateUi.ready = !!res.data?.ready;
+  renderUpdateButton();
+}
+async function checkUpdates() {
+  setUpdateStatus(await send({ type: 'GET_UPDATE_STATUS' }));
+  setUpdateStatus(await send({ type: 'CHECK_FOR_UPDATE' }));
+}
+async function applyUpdate() {
+  if (!updateUi.ready) { showToast('Version ' + updateUi.version + ' is still downloading. Try again in a minute.'); checkUpdates(); return; }
+  if (anyJobRunning()) { showToast('Finish or pause the current run first, then update.'); return; }
+  const res = await send({ type: 'APPLY_UPDATE' });
+  if (!res.ok) showToast(res.error || 'The update could not start.');
+  else showToast('Restarting on version ' + updateUi.version + '…');
+}
+try { chrome.runtime.connect({ name: 'side-panel' }); } catch { /* preview */ }
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === 'local' && changes.pendingUpdate) send({ type: 'GET_UPDATE_STATUS' }).then(setUpdateStatus);
+});
+setInterval(checkUpdates, 3 * 60 * 60 * 1000);
+
 // ---------- wiring ----------
 
 for (const button of document.querySelectorAll('[data-go]')) {
@@ -5903,6 +5964,7 @@ for (const button of document.querySelectorAll('[data-go]')) {
 }
 $('homeLogoBtn').addEventListener('click', () => setView('home'));
 $('appsBtn').addEventListener('click', () => appsOpen('all'));
+$('updateBtn').addEventListener('click', applyUpdate);
 // The count opens Migration issues directly, rather than the Apps list it sits next to.
 $('issuesBadge').addEventListener('click', () => { state.issuesFilter = 'all'; setView('issues'); });
 $('helpBtn').addEventListener('click', () => openHelp(helpTopic()));
@@ -5933,6 +5995,7 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 
 (async function init() {
+  checkUpdates();
   await window.ScalePadDiagnostics.restore();
   await loadIssues();
   await loadPrefs();

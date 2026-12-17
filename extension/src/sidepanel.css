@@ -1071,3 +1071,31 @@ body { font-family: var(--font-sans); line-height: 1.4; background: var(--color-
 .help-btn { width: var(--control-height); height: var(--control-height); }
 .g-done { min-height: 32px; padding: 4px 12px 4px 8px; }
 .back-btn { min-height: 32px; margin: 0 0 8px -6px; }
+
+/* ---- Report a problem: required reporter field ---- */
+.field-label .req { color: var(--color-red-ink); font-weight: 700; }
+.report-body > #reportReporter { margin-bottom: 4px; }
+.report-body > #reportReporterHelp { margin: 0 0 4px; }
+
+/* ---- Update available (header) ---- */
+.update-btn { width: var(--control-height); padding: 0; justify-content: center; color: var(--color-teal-ink); }
+.update-btn:hover { background: var(--color-teal-surface); }
+.update-btn .update-dot { position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-amber); border: 2px solid var(--color-surface); box-sizing: content-box; }
+.update-btn.is-ready .update-dot { background: var(--color-teal); }
+/* Room for it: below 480px Help goes icon-only while an update is waiting. */
+@media (max-width: 479px) {
+  .app-header:has(#updateBtn:not([hidden])) #helpBtn { width: var(--control-height); padding: 0; justify-content: center; }
+  .app-header:has(#updateBtn:not([hidden])) #helpBtn .hdr-label { display: none; }
+}
+@media (max-width: 439px) {
+  .app-header:has(#updateBtn:not([hidden])) #settingsBtn { width: var(--control-height); padding: 0; justify-content: center; }
+  .app-header:has(#updateBtn:not([hidden])) #settingsBtn .hdr-label { display: none; }
+}
+@media (max-width: 359px) {
+  .app-header:has(#updateBtn:not([hidden])) { padding-left: 8px; }
+  .app-header:has(#updateBtn:not([hidden])) .brand img { height: 14px; }
+  .app-header:has(#updateBtn:not([hidden])) .is-narrow-icon, .app-header:has(#updateBtn:not([hidden])) .update-btn { width: 36px; }
+}
+@media (max-width: 339px) {
+  .app-header:has(#updateBtn:not([hidden])):has(#issuesBadge:not([hidden])) #appsBtn > span { display: none; }
+}
