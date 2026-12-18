@@ -1099,3 +1099,5 @@ body { font-family: var(--font-sans); line-height: 1.4; background: var(--color-
 @media (max-width: 339px) {
   .app-header:has(#updateBtn:not([hidden])):has(#issuesBadge:not([hidden])) #appsBtn > span { display: none; }
 }
+.field-help.is-error { color: var(--color-red-ink); font-weight: 600; }
+.input[aria-invalid="true"] { border-color: var(--color-red); }

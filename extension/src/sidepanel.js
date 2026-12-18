@@ -500,6 +500,16 @@ function reportHeader(title, close) {
 const REPORTER_KEY = 'reportReporter';
 function loadReporter() { return chrome.storage.local.get(REPORTER_KEY).then((r) => String(r?.[REPORTER_KEY] || '')).catch(() => ''); }
 function saveReporter(value) { return chrome.storage.local.set({ [REPORTER_KEY]: String(value || '').trim() }).catch(() => {}); }
+/** Both a name and an email address: an email alone or a name alone does not say who sent the report. */
+function reporterProblem(value) {
+  const text = String(value || '').trim();
+  if (!text) return 'Enter your name and email address.';
+  const email = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  const name = text.replace(email ? email[0] : '', ' ').replace(/[<>(),;:|"'\-]+/g, ' ').trim();
+  if (!email) return 'Add your email address too.';
+  if ((name.match(/[\p{L}]/gu) || []).length < 2) return 'Add your name too.';
+  return '';
+}
 
 function openReportProblem(context = {}) {
   document.querySelector('.help-drawer')?.remove();
@@ -512,7 +522,10 @@ function openReportProblem(context = {}) {
     includeDiagnostics: true,
     includeNames: false,
   };
-  const reporter = h('input', { id: 'reportReporter', class: 'input', type: 'text', required: true, autocomplete: 'email', placeholder: 'Jane Smith or jane@example.com', 'aria-required': 'true', 'aria-describedby': 'reportReporterHelp' });
+  const REPORTER_HELP = 'Required, so support knows who sent it and can reply. Remembered in this browser for next time.';
+  const reporterHelp = h('p', { id: 'reportReporterHelp', class: 'field-help', text: REPORTER_HELP });
+  let reporterTouched = false;
+  const reporter = h('input', { id: 'reportReporter', class: 'input', type: 'text', required: true, autocomplete: 'email', placeholder: 'Jane Smith, jane@example.com', 'aria-required': 'true', 'aria-describedby': 'reportReporterHelp' });
   const comment = h('textarea', { class: 'input', rows: '5', required: true, placeholder: 'Tell us what you expected and what happened instead.', 'aria-label': 'What happened?' });
   const trying = h('input', { class: 'input', type: 'text', value: draft.trying, 'aria-label': 'What were you trying to do?' });
   const diagnosticBox = h('input', { type: 'checkbox', checked: true });
@@ -528,12 +541,17 @@ function openReportProblem(context = {}) {
     draft.includeNames = namesBox.checked;
     const report = buildDiagnosticReport(draft, context);
     preview.replaceChildren(reportSummary(report));
-    sendButton.disabled = !draft.comment.trim() || !draft.reporter;
+    const problem = reporterProblem(draft.reporter);
+    reporterHelp.textContent = problem && reporterTouched ? problem : REPORTER_HELP;
+    reporterHelp.classList.toggle('is-error', !!problem && reporterTouched);
+    reporter.setAttribute('aria-invalid', String(!!problem && reporterTouched));
+    sendButton.disabled = !draft.comment.trim() || !!problem;
     return report;
   };
   let saveTimer = null;
   reporter.addEventListener('input', () => { update(); clearTimeout(saveTimer); saveTimer = setTimeout(() => saveReporter(reporter.value), 400); });
-  reporter.addEventListener('change', () => saveReporter(reporter.value));
+  reporter.addEventListener('change', () => { reporterTouched = true; update(); saveReporter(reporter.value); });
+  reporter.addEventListener('blur', () => { if (reporter.value.trim()) { reporterTouched = true; update(); } });
   comment.addEventListener('input', update);
   trying.addEventListener('input', update);
   diagnosticBox.addEventListener('change', update);
@@ -541,7 +559,7 @@ function openReportProblem(context = {}) {
   const downloadButton = h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => { window.ScalePadDiagnostics.download(update()); showToast('Diagnostic file downloaded.'); } }, icon('doc'), 'Download diagnostic file');
   sendButton.addEventListener('click', async () => {
     update();
-    if (!draft.reporter) { reporter.focus(); return; }
+    if (reporterProblem(draft.reporter)) { reporterTouched = true; update(); reporter.focus(); return; }
     if (!draft.comment.trim()) { comment.focus(); return; }
     await saveReporter(draft.reporter);
     sendButton.disabled = true;
@@ -573,8 +591,8 @@ function openReportProblem(context = {}) {
     reportHeader('Report a problem', close),
     h('div', { class: 'report-body' },
       h('p', { class: 'muted', text: 'Send a short explanation with a sanitized snapshot of the current workflow.' }),
-      h('label', { class: 'field-label', for: 'reportReporter' }, 'Your name or email ', h('span', { class: 'req', 'aria-hidden': 'true', text: '*' })), reporter,
-      h('p', { id: 'reportReporterHelp', class: 'field-help', text: 'Required, so support can follow up with you. Remembered in this browser for next time.' }),
+      h('label', { class: 'field-label', for: 'reportReporter' }, 'Name and email address ', h('span', { class: 'req', 'aria-hidden': 'true', text: '*' })), reporter,
+      reporterHelp,
       h('label', { class: 'field-label', text: 'What happened?' }), comment,
       h('label', { class: 'field-label', text: 'What were you trying to do?' }), trying,
       h('label', { class: 'check-row report-check' }, diagnosticBox, h('span', {}, h('strong', { text: 'Include diagnostic details' }), h('small', { class: 'field-help', text: 'Technical run information is included. Secrets, tokens, cookies, and passwords are always removed.' }))),
@@ -585,7 +603,8 @@ function openReportProblem(context = {}) {
   drawer.append(h('div', { class: 'help-scrim', onclick: close }), panel);
   document.body.appendChild(drawer);
   update();
-  loadReporter().then((saved) => { if (saved && !reporter.value) { reporter.value = saved; update(); } });
+  // A saved value from before both were required is shown with what it still needs.
+  loadReporter().then((saved) => { if (saved && !reporter.value) { reporter.value = saved; reporterTouched = true; update(); } });
   refreshDiagnosticPermissions().then(() => update()).catch(() => {});
   window.ScalePadDiagnostics.pending().then((pending) => {
     if (!pending || draft.comment) return;
@@ -596,8 +615,8 @@ function openReportProblem(context = {}) {
     update();
   });
   drawer.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
-  requestAnimationFrame(() => { drawer.classList.add('is-open'); (reporter.value ? comment : reporter).focus(); });
-  loadReporter().then((saved) => { if (saved && document.activeElement === reporter) comment.focus(); });
+  requestAnimationFrame(() => { drawer.classList.add('is-open'); (reporterProblem(reporter.value) ? reporter : comment).focus(); });
+  loadReporter().then((saved) => { if (saved && !reporterProblem(saved) && document.activeElement === reporter) comment.focus(); });
 }
 
 // ---------- shell: one bottom bar for every mini app ----------
