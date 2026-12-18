@@ -1101,3 +1101,6 @@ body { font-family: var(--font-sans); line-height: 1.4; background: var(--color-
 }
 .field-help.is-error { color: var(--color-red-ink); font-weight: 600; }
 .input[aria-invalid="true"] { border-color: var(--color-red); }
+.update-line { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--color-teal-ink); }
+.update-line.is-warn { color: var(--color-amber-ink); }
+.update-line.is-bad { color: var(--color-red-ink); }

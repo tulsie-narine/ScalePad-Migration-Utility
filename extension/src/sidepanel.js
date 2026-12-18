@@ -3866,7 +3866,7 @@ function renderSettings() {
     h('span', { class: 'field-help', style: 'margin-top:8px', text: 'Importing merges records (entries already in this browser win) and asks before applying settings. Files from the older “Export record” still import.' }),
   );
 
-  body.replaceChildren(inlineGuide('settings'), apiCard, defaultsCard, experienceCard(), accessCard, ledgerCard);
+  body.replaceChildren(inlineGuide('settings'), apiCard, defaultsCard, experienceCard(), accessCard, ledgerCard, updatesCard());
   const settingsHead = document.querySelector('#settingsView .page-head');
   if (settingsHead && !settingsHead.querySelector('.help-btn')) { settingsHead.classList.add('has-help'); settingsHead.appendChild(helpButton('settings')); }
 }
@@ -5938,7 +5938,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip();
 // The background asks the Chrome Web Store for a newer version; when one is downloaded the header shows
 // an Update button that restarts the extension on it. Never while a migration or clean up is running.
 
-const updateUi = { version: null, ready: false };
+const updateUi = { version: null, ready: false, lastCheck: null, checking: false, lastAsked: 0 };
 function anyJobRunning() {
   for (const job of shell.jobs.values()) { try { if (job.read().running) return true; } catch { /* a closed screen */ } }
   return false;
@@ -5957,11 +5957,46 @@ function setUpdateStatus(res) {
   if (!res?.ok) return;
   updateUi.version = res.data?.version || null;
   updateUi.ready = !!res.data?.ready;
+  updateUi.lastCheck = res.data?.lastCheck || null;
   renderUpdateButton();
+  if (state.view === 'settings') renderUpdatesCard();
 }
 async function checkUpdates() {
+  updateUi.lastAsked = Date.now();
+  updateUi.checking = true;
+  if (state.view === 'settings') renderUpdatesCard();
   setUpdateStatus(await send({ type: 'GET_UPDATE_STATUS' }));
-  setUpdateStatus(await send({ type: 'CHECK_FOR_UPDATE' }));
+  const res = await send({ type: 'CHECK_FOR_UPDATE' });
+  updateUi.checking = false;
+  setUpdateStatus(res);
+  if (state.view === 'settings') renderUpdatesCard();
+}
+const UPDATE_RESULT_TEXT = {
+  update_available: (c) => 'Version ' + c.latest + ' is available.',
+  up_to_date: () => 'You have the latest version.',
+  not_store: () => 'Loaded from a folder, so the Chrome Web Store does not update this copy.',
+  unknown: (c) => c.detail || 'The store did not report a version.',
+  error: (c) => 'Could not check: ' + (c.detail || 'unknown error') + '.',
+};
+/** Settings → Updates: what the last check found, and a way to check now. */
+function updatesCard() {
+  const c = updateUi.lastCheck;
+  const version = chrome.runtime.getManifest().version;
+  const line = updateUi.checking ? 'Checking the Chrome Web Store…'
+    : c ? (UPDATE_RESULT_TEXT[c.result] || UPDATE_RESULT_TEXT.unknown)(c) + ' Last checked ' + formatTime(c.at) + '.'
+      : 'Not checked yet.';
+  const tone = c?.result === 'update_available' ? 'is-warn' : c?.result === 'error' ? 'is-bad' : '';
+  return h('section', { id: 'updatesCard', class: 'card', 'aria-labelledby': 'updatesTitle' },
+    h('h2', { id: 'updatesTitle', class: 'card-title', text: 'Updates' }),
+    h('p', { class: 'muted', text: 'Installed version ' + version + '. Checked when the panel opens and every 30 minutes.' }),
+    h('p', { class: 'update-line ' + tone, 'aria-live': 'polite', text: line }),
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn btn-secondary', type: 'button', disabled: updateUi.checking, onclick: checkUpdates }, icon('refresh'), 'Check now'),
+      updateUi.version ? h('button', { class: 'btn btn-primary', type: 'button', onclick: applyUpdate }, updateUi.ready ? 'Restart to update' : 'Downloading…') : ''));
+}
+function renderUpdatesCard() {
+  const old = document.getElementById('updatesCard');
+  if (old) old.replaceWith(updatesCard());
 }
 async function applyUpdate() {
   if (!updateUi.ready) { showToast('Version ' + updateUi.version + ' is still downloading. Try again in a minute.'); checkUpdates(); return; }
@@ -5974,7 +6009,9 @@ try { chrome.runtime.connect({ name: 'side-panel' }); } catch { /* preview */ }
 chrome.storage.onChanged?.addListener((changes, area) => {
   if (area === 'local' && changes.pendingUpdate) send({ type: 'GET_UPDATE_STATUS' }).then(setUpdateStatus);
 });
-setInterval(checkUpdates, 3 * 60 * 60 * 1000);
+setInterval(checkUpdates, 30 * 60 * 1000);
+// Coming back to the panel checks again, at most every 5 minutes.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - updateUi.lastAsked > 5 * 60 * 1000) checkUpdates(); });
 
 // ---------- wiring ----------
 

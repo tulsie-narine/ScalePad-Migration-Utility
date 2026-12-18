@@ -135,12 +135,37 @@ async function handleReport(request, env) {
   }
 }
 
+// The latest published version of an extension in the Chrome Web Store, read from the same update
+// service Chrome itself asks. The store sends no CORS headers, so the extension asks here instead of
+// needing a new host permission. Answers are cached for 10 minutes.
+async function handleLatestVersion(request, url) {
+  const id = String(url.searchParams.get('id') || '');
+  if (!/^[a-p]{32}$/.test(id)) return json(request, { ok: false, error: 'A valid extension id is required.' }, 400);
+  const prod = /^[0-9]{2,3}(\.[0-9]+){0,3}$/.test(url.searchParams.get('prodversion') || '') ? url.searchParams.get('prodversion') : '140.0';
+  const x = encodeURIComponent('id=' + id + '&v=0.0.0&installsource=ondemand&uc');
+  const target = 'https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=' + prod + '&x=' + x;
+  let xml = '';
+  try {
+    const res = await fetch(target, { cf: { cacheTtl: 600, cacheEverything: true } });
+    if (!res.ok) return json(request, { ok: false, error: 'The Chrome Web Store answered ' + res.status + '.' }, 502);
+    xml = await res.text();
+  } catch (_error) {
+    return json(request, { ok: false, error: 'The Chrome Web Store could not be reached.' }, 502);
+  }
+  const check = xml.match(/<updatecheck\b[^>]*>/);
+  const version = check && check[0].match(/\bversion="([0-9.]+)"/);
+  const status = check && check[0].match(/\bstatus="([a-z]+)"/i);
+  if (!version) return json(request, { ok: true, id: id, version: null, status: status ? status[1] : 'unknown' });
+  return json(request, { ok: true, id: id, version: version[1], status: 'ok' });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(request) });
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') return json(request, { ok: true, configured: hasConfig(env), service: 'scalepad-migration-support' });
     if (request.method === 'POST' && url.pathname === '/api/v1/diagnostic-reports') return handleReport(request, env);
+    if (request.method === 'GET' && url.pathname === '/api/v1/latest-version') return handleLatestVersion(request, url);
     return json(request, { ok: true, service: 'scalepad-migration-support', endpoint: '/api/v1/diagnostic-reports' });
   },
 };

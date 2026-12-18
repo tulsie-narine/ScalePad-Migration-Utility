@@ -3654,19 +3654,46 @@ async function updateStatus() {
   const { [UPDATE_KEY]: pending } = await chrome.storage.local.get(UPDATE_KEY);
   const fresh = pending && versionNewer(pending.version, current) ? pending : null;
   if (pending && !fresh) await chrome.storage.local.remove(UPDATE_KEY);
-  return { current, version: fresh?.version || null, ready: !!fresh?.ready, checkedAt: fresh?.checkedAt || null };
+  const { [UPDATE_CHECK_KEY]: lastCheck } = await chrome.storage.local.get(UPDATE_CHECK_KEY);
+  return { current, version: fresh?.version || null, ready: !!fresh?.ready, checkedAt: fresh?.checkedAt || null, lastCheck: lastCheck || null };
 }
 
+// The store's latest version, through the support relay (the store itself sends no CORS headers).
+const LATEST_VERSION_ENDPOINT = 'https://scalepad-migration-support.tulsie.workers.dev/api/v1/latest-version';
+const UPDATE_CHECK_KEY = 'updateCheck';
+
+async function notePending(version) {
+  const { [UPDATE_KEY]: pending } = await chrome.storage.local.get(UPDATE_KEY);
+  if (!pending || pending.version !== version) await chrome.storage.local.set({ [UPDATE_KEY]: { version, ready: false, checkedAt: new Date().toISOString() } });
+}
+
+/** Ask the store which version is published, then have the browser fetch it. Records what it found for Settings. */
 async function checkForUpdate() {
-  if (typeof chrome.runtime.requestUpdateCheck !== 'function') return;
+  const current = chrome.runtime.getManifest().version;
+  const record = (result, latest = null, detail = '') => chrome.storage.local.set({ [UPDATE_CHECK_KEY]: { at: new Date().toISOString(), result, latest, current, detail } });
+  // Copies loaded from a folder have no update_url: the store has nothing to say about them.
+  if (!chrome.runtime.getManifest().update_url) return record('not_store');
+  let latest = null;
   try {
-    const result = await chrome.runtime.requestUpdateCheck();
-    const status = result?.status || result;
-    if (status === 'update_available' && result?.version) {
-      const { [UPDATE_KEY]: pending } = await chrome.storage.local.get(UPDATE_KEY);
-      if (!pending || pending.version !== result.version) await chrome.storage.local.set({ [UPDATE_KEY]: { version: result.version, ready: false, checkedAt: new Date().toISOString() } });
-    }
-  } catch { /* throttled or offline: the next check tries again */ }
+    const prod = (navigator.userAgent.match(/Chrome\/([0-9.]+)/) || [])[1] || '140.0';
+    const res = await fetch(LATEST_VERSION_ENDPOINT + '?id=' + chrome.runtime.id + '&prodversion=' + encodeURIComponent(prod), { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) throw new Error(data?.error || 'The update check answered ' + res.status + '.');
+    latest = data.version || null;
+    if (!latest) await record('unknown', null, 'The store did not report a version for this extension.');
+    else if (versionNewer(latest, current)) { await notePending(latest); await record('update_available', latest); }
+    else await record('up_to_date', latest);
+  } catch (error) {
+    await record('error', null, error.message || String(error));
+  }
+  // Have the browser download it now rather than on its own schedule; a refusal here is harmless.
+  if ((!latest || versionNewer(latest, current)) && typeof chrome.runtime.requestUpdateCheck === 'function') {
+    try {
+      const result = await chrome.runtime.requestUpdateCheck();
+      const status = result?.status || result;
+      if (status === 'update_available' && result?.version) await notePending(result.version);
+    } catch { /* throttled or offline */ }
+  }
 }
 
 async function panelsOpen() {
