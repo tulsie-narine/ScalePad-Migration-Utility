@@ -2804,6 +2804,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
       const lk = dst.id + '|meeting|' + m.id;
       if (ledger[lk]) {
         bump('meetings', 'skipped');
+        if (typeof ledger[lk] === 'string') createdMeetings.push([m.id, ledger[lk], m.title || 'Meeting']);
         // Copied on an earlier run: bring over any customer attendees that copy is missing.
         if (typeof ledger[lk] === 'string' && !sameTenant) {
           try {
@@ -2852,7 +2853,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
           created = await post({ ...body, contact_attendee_keys: [] });
         }
         await record(lk, created.id);
-        createdMeetings.push([m.id, created.id]);
+        createdMeetings.push([m.id, created.id, body.title]);
         const mp = '/cs/v1/meetings/' + created.id;
         // Verify what the destination stored and add any contact that did not land.
         const synced = contacts.keys.length ? await syncContactAttendees(created.id, contacts.keys) : { failed: [] };
@@ -2872,17 +2873,54 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
       } catch (error) { bump('meetings', 'failed'); out.errors.push('Meeting "' + (m.title || m.id) + '": ' + error.message); }
       await sleep(120);
     }
-    // Links from each new meeting to initiatives, goals and notes copied for this client.
-    for (const [srcM, dstM] of createdMeetings) {
-      const [inits, goals, notes] = await Promise.all([
-        tenantFetch('source', '/cs/v1/meetings/' + srcM + '/initiatives').catch(() => null),
-        tenantFetch('source', '/cs/v1/meetings/' + srcM + '/goals').catch(() => null),
-        tenantFetch('source', '/cs/v1/meetings/' + srcM + '/notes').catch(() => null),
-      ]);
-      for (const i of inits?.initiative_ids || []) { const d = dstOf('initiative', i); if (d) await attempt(out.warnings, 'Link meeting→initiative', () => tenantFetch('dest', '/cs/v1/meetings/' + dstM + '/initiatives/' + d, { method: 'POST' })); }
-      for (const g of goals?.goal_ids || []) { const d = dstOf('goal', g); if (d) await attempt(out.warnings, 'Link meeting→goal', () => tenantFetch('dest', '/cs/v1/meetings/' + dstM + '/goals/' + d, { method: 'POST' })); }
-      for (const n of notes?.data || []) { const d = dstOf('note', n.note_id); if (d) await attempt(out.warnings, 'Link meeting→note', () => tenantFetch('dest', '/cs/v1/meetings/' + dstM + '/notes/' + d, { method: 'POST' })); }
+    // Links from every copied meeting (this run or an earlier one) to its initiatives, goals and note.
+    // Only links the destination copy is missing are added, so a re-run repairs meetings copied before.
+    tenantPhase('Linking meetings to notes, initiatives and goals');
+    const unlinked = { initiative: 0, goal: 0 };
+    for (const [srcM, dstM, title] of createdMeetings) {
+      let srcLinks;
+      try {
+        srcLinks = await Promise.all(['initiatives', 'goals', 'notes'].map((k) => tenantFetch('source', '/cs/v1/meetings/' + srcM + '/' + k)));
+      } catch (error) { out.warnings.push('Meeting "' + title + '" — could not read its linked items in the source (' + error.message + '); run again to link them.'); continue; }
+      const [inits, goals, notes] = srcLinks;
+      const [dI, dG, dN] = await Promise.all(['initiatives', 'goals', 'notes'].map((k) => tenantFetch('dest', '/cs/v1/meetings/' + dstM + '/' + k).catch(() => null)));
+      const hasI = new Set(dI?.initiative_ids || []);
+      const hasG = new Set(dG?.goal_ids || []);
+      const hasN = new Set((dN?.data || []).map((n) => n.note_id));
+      for (const i of inits?.initiative_ids || []) {
+        const d = dstOf('initiative', i);
+        if (!d) { unlinked.initiative++; continue; }
+        if (hasI.has(d)) continue;
+        const ok = await attempt(out.warnings, 'Meeting "' + title + '" — link initiative', () => tenantFetch('dest', '/cs/v1/meetings/' + dstM + '/initiatives/' + d, { method: 'POST' }));
+        if (ok !== null) bump('meeting links', 'created');
+      }
+      for (const g of goals?.goal_ids || []) {
+        const d = dstOf('goal', g);
+        if (!d) { unlinked.goal++; continue; }
+        if (hasG.has(d)) continue;
+        const ok = await attempt(out.warnings, 'Meeting "' + title + '" — link goal', () => tenantFetch('dest', '/cs/v1/meetings/' + dstM + '/goals/' + d, { method: 'POST' }));
+        if (ok !== null) bump('meeting links', 'created');
+      }
+      for (const n of notes?.data || []) {
+        const nlk = dst.id + '|note|' + n.note_id;
+        let d = dstOf('note', n.note_id);
+        // A meeting's note may not be in the client's notes list, so copy it here when it wasn't copied.
+        if (!d) {
+          try {
+            const created = await tenantFetch('dest', '/lifecycle-manager/v1/notes', { method: 'POST', body: { client_key: { id: dst.id }, title: n.title || 'Note', description_json: n.description_json || null } });
+            d = created.id || created.note_id;
+            await record(nlk, d);
+            bump('notes', 'created');
+          } catch (error) { out.warnings.push('Meeting "' + title + '" — its note could not be copied (' + error.message + ').'); continue; }
+        }
+        if (hasN.has(d)) continue;
+        if (hasN.size) { out.warnings.push('Meeting "' + title + '" — the destination copy already has a different note linked (a meeting holds one note), so "' + (n.title || 'Note') + '" was left unlinked.'); continue; }
+        const ok = await attempt(out.warnings, 'Meeting "' + title + '" — link note', () => tenantFetch('dest', '/cs/v1/meetings/' + dstM + '/notes/' + d, { method: 'POST' }));
+        if (ok !== null) { bump('meeting links', 'created'); hasN.add(d); }
+      }
+      await sleep(80);
     }
+    if (unlinked.initiative || unlinked.goal) out.warnings.push('Meetings — ' + [unlinked.initiative && unlinked.initiative + ' linked initiative(s)', unlinked.goal && unlinked.goal + ' linked goal(s)'].filter(Boolean).join(' and ') + ' were not linked because they haven\'t been copied for this client. Include Initiatives and Goals in the run, then run again.');
   }
 
   if (objects.tasks) tenantPhase('Copying tasks');

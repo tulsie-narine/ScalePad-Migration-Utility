@@ -232,7 +232,7 @@ const GUIDES = {
     where: 'In Lifecycle Insights, Settings and this panel',
     minutes: 15,
     steps: [
-      { t: 'Add the API key', body: 'In Settings, add the API key of the ScalePad CS account to migrate into (a sandbox for testing), and choose a default assigned user. That user evaluates migrated assessments and owns migrated initiatives and meetings.' },
+      { t: 'Add the API key', body: 'In Settings, add the API key of the ScalePad CS account to migrate into (a sandbox for testing), and choose a default assigned user. Migrated assessments are performed by the person who performed them in Lifecycle Insights, and meetings are owned by the client’s account manager, when ScalePad CS has that user; otherwise by this default user. It also owns migrated initiatives.' },
       { t: 'Open Lifecycle Insights', body: 'Sign in to app.lifecycleinsights.io in this browser and keep the tab open while the migration runs.' },
       { t: 'Switch to Migrate and load clients', body: 'On this screen choose Migrate, then Load clients. Each Lifecycle Insights client is matched to a ScalePad CS client with the same name; change the pick where needed.' },
       { t: 'If no clients load', body: 'The list normally comes from Lifecycle Insights’ own client mapping, built in its Migrate Data to Lifecycle Manager tool. When nothing is connected there, the panel falls back to reading every active client in the Lifecycle Insights account and pairing each with the ScalePad CS client of the same name. Check those pairs before migrating, and pick a client for any left unpaired.' },

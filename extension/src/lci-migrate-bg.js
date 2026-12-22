@@ -106,7 +106,28 @@ const lcimNorm = (s) => String(s || '').toLowerCase().replace(/<[^>]*>/g, ' ').r
 /** LCI writes people as "Last, First". */
 const lcimPerson = (v) => { const t = String(v || '').trim(); const m = t.match(/^([^,]+),\s*(.+)$/); return m ? m[2] + ' ' + m[1] : t; };
 const lcimClip = (s, n) => { const t = String(s || ''); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-const lcimDay = (v) => (v && /^\d{4}-\d{2}-\d{2}/.test(String(v)) ? String(v).slice(0, 10) : null);
+/**
+ * A Lifecycle Insights date → 'YYYY-MM-DD', or null. LCI sends ISO dates on some records and
+ * US-style ones (MM-DD-YYYY, MM/DD/YYYY, as its UI shows them) or timestamps on others; reading
+ * only ISO left assessments dated the day they were migrated.
+ */
+const lcimDay = (v) => {
+  if (v == null || v === '') return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  const ok = (y, m, d) => (y > 1970 && m >= 1 && m <= 12 && d >= 1 && d <= 31 ? y + '-' + pad(m) + '-' + pad(d) : null);
+  if (typeof v === 'number' || /^\d{9,13}$/.test(String(v).trim())) {
+    const n = Number(v); const d = new Date(n < 1e11 ? n * 1000 : n);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+  }
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return ok(+m[1], +m[2], +m[3]);
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+  // Month first, as LCI shows US dates; a first number over 12 can only be a day (DD-MM-YYYY).
+  if (m) return +m[1] > 12 ? ok(+m[3], +m[2], +m[1]) : ok(+m[3], +m[1], +m[2]);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : ok(d.getFullYear(), d.getMonth() + 1, d.getDate());
+};
 const lcimMoney = (v) => { const n = Number(String(v ?? '').replace(/[^0-9.-]/g, '')); return Number.isFinite(n) ? n : 0; };
 const LCIM_LABEL = { atrisk: 'AtRisk', needsattention: 'NeedsAttention', acceptablerisk: 'AcceptableRisk', satisfactory: 'Satisfactory', notapplicable: 'NotApplicable', na: 'NotApplicable', unknown: 'Unknown' };
 const lcimLabel = (score) => LCIM_LABEL[String(score || '').toLowerCase().replace(/[^a-z]/g, '')] || 'Unknown';
@@ -505,6 +526,21 @@ async function lcimMigrateClient({ dst, lci, data = {}, objects = {}, evaluatorI
 
   // ----- Assessments (template created from the event, then answers and comments) -----
   if (objects.assessments) {
+    // The assessment's evaluator is whoever performed it in LCI, when ScalePad CS has that person
+    // as an active user (email first, then a full name only one user has); otherwise the default.
+    let evalUsers = [];
+    try { const r = await lmxFetch('/app/v1/users'); evalUsers = (Array.isArray(r) ? r : r?.data || r?.users || r?.items || []).filter((u) => u.is_active !== false && !/inactive|disabled|deactivated/i.test(String(u.status || ''))); } catch (_e) { /* default evaluator */ }
+    const uName = (u) => lcimNorm(u.full_name || u.name || u.display_name || [u.first_name, u.last_name].filter(Boolean).join(' '));
+    const uId = (u) => u.id || u.user_id;
+    const evaluatorFor = (ev) => {
+      const email = String(ev.performed_by_email || '').trim().toLowerCase();
+      if (email) { const u = evalUsers.find((x) => String(x.email || '').toLowerCase() === email); if (u) return uId(u); }
+      const n = lcimNorm(lcimPerson(ev.performed_by_name));
+      if (!n) return null;
+      const hits = evalUsers.filter((x) => uName(x) === n);
+      return hits.length === 1 ? uId(hits[0]) : null;
+    };
+    const noEvaluatorMatch = new Set();
     let liveAssessments = null;
     try { liveAssessments = await lcimClientIds('/cs/v1/assessments', dst.id); } catch (_e) { /* fall back to the ledger */ }
     for (const ev of data.assessments || []) {
@@ -513,13 +549,17 @@ async function lcimMigrateClient({ dst, lci, data = {}, objects = {}, evaluatorI
       const label = (ev.assessment_template_moniker || 'Assessment') + ' (' + (lcimDay(ev.assessment_date) || '') + ')';
       if (ledger[key] && liveAssessments && !liveAssessments.has(String(ledger[key]))) { delete ledger[key]; const l = await lcimLedger(); delete l[key]; await chrome.storage.local.set({ [LCIM_LEDGER_KEY]: l }); }
       if (ledger[key]) { bump('assessments', 'skipped'); continue; }
-      if (!evaluatorId) { bump('assessments', 'failed'); out.errors.push('Assessment ' + label + ': choose a default evaluating user in Settings.'); continue; }
+      const matchedEvaluator = evaluatorFor(ev);
+      const evaluator = matchedEvaluator || evaluatorId;
+      if (!evaluator) { bump('assessments', 'failed'); out.errors.push('Assessment ' + label + ': no ScalePad CS user matches ' + (ev.performed_by_name ? '"' + lcimPerson(ev.performed_by_name) + '"' : 'its performer') + '; choose a default assigned user in Settings.'); continue; }
+      if (!matchedEvaluator && ev.performed_by_name) noEvaluatorMatch.add(lcimPerson(ev.performed_by_name));
       progress('Assessment: ' + label);
       try {
         const templateId = await lcimEnsureTemplate(ev, out);
+        if (!lcimDay(ev.assessment_date)) out.warnings.push('Assessment ' + label + ' — Lifecycle Insights gave no readable date' + (ev.assessment_date ? ' ("' + ev.assessment_date + '")' : '') + ', so it is dated today.' + (ev.date_fields && Object.keys(ev.date_fields).length ? ' Date fields seen: ' + Object.entries(ev.date_fields).map(([k, v]) => k + '=' + v).join(', ') + '.' : ''));
         const created = await lmx.createAssessment({
           client_key: { id: dst.id }, title: lcimClip(ev.assessment_template_moniker + (ev.event_type_moniker ? ' - ' + ev.event_type_moniker : ''), 200),
-          assessment_template_id: templateId, evaluate_user_id: evaluatorId,
+          assessment_template_id: templateId, evaluate_user_id: evaluator,
           evaluate_at: lcimDay(ev.assessment_date) ? lcimDay(ev.assessment_date) + 'T12:00:00Z' : new Date().toISOString(),
         });
         const aid = created.id;
@@ -560,6 +600,7 @@ async function lcimMigrateClient({ dst, lci, data = {}, objects = {}, evaluatorI
       } catch (error) { bump('assessments', 'failed'); out.errors.push('Assessment ' + label + ': ' + error.message); }
       await sleep(150);
     }
+    if (noEvaluatorMatch.size) out.warnings.push('No active ScalePad CS user named ' + [...noEvaluatorMatch].map((t) => '"' + t + '"').join(', ') + '; those assessments are performed by your default assigned user.');
   }
 
   // ----- Deliverables from LCI Report Builder reports -----

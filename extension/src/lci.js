@@ -233,8 +233,19 @@
           for (const ev of events) {
             const r = await op(base + 'assessmentEvents/', 'get_event', { assessmentEventId: ev.assessment_event_id });
             const a = r?.assessment || {};
+            // The event's date can sit under several names; keep every date-like field for the warning.
+            const dateFields = {};
+            for (const src of [ev, a]) for (const [k, v] of Object.entries(src)) if (/date|_at$/i.test(k) && v != null && v !== '' && typeof v !== 'object') dateFields[k] = v;
+            const pickDate = ['assessment_date', 'event_date', 'assessment_event_date', 'date_performed', 'performed_date', 'performed_at', 'completed_date', 'completed_at']
+              .map((k) => ev[k] ?? a[k]).find((v) => v != null && v !== '');
             full.push({
               ...pick(ev, ['assessment_event_id', 'assessment_template_id', 'assessment_template_moniker', 'event_type_moniker', 'assessment_date', 'display_score', 'total_items', 'nbr_items_answered', 'pct_complete', 'performed_by_name', 'comments']),
+              assessment_date: pickDate ?? ev.assessment_date ?? null,
+              // Who performed it: LCI's field name varies, so take the first person-like text field.
+              performed_by_name: ev.performed_by_name || a.performed_by_name || Object.entries({ ...a, ...ev })
+                .find(([k, v]) => /perform|evaluat|assessor|conducted/i.test(k) && !/id$|email|date|_at$/i.test(k) && typeof v === 'string' && v.trim())?.[1] || '',
+              performed_by_email: Object.entries({ ...a, ...ev }).find(([k, v]) => /perform|evaluat|assessor|conducted/i.test(k) && /email/i.test(k) && typeof v === 'string' && v.includes('@'))?.[1] || '',
+              date_fields: dateFields,
               template_description: a.assessment_template_description || '',
               categories: (a.assessment_categories || []).map((c) => ({
                 id: c.assessment_template_category_id, title: c.category_moniker, description: c.category_description || '', weight: Number(c.category_weight) || 1,
@@ -379,7 +390,8 @@
       .replace(/\(?\s*-?\s*migrated from (lci|lifecycle insights)\s*\(?[\d\s-]*\)?\s*\)?/g, ' ')
       .replace(/[^a-z0-9]+/g, ' ').trim();
   }
-  const day = (s) => (s ? String(s).slice(0, 10) : '');
+  // LCI sends some dates as MM-DD-YYYY or MM/DD/YYYY; ScalePad CS sends ISO. Compare them as YYYY-MM-DD.
+  const day = (s) => { if (!s) return ''; const t = String(s).trim(); const m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/); if (!m) return t.slice(0, 10); const [mo, d] = +m[1] > 12 ? [m[2], m[1]] : [m[1], m[2]]; return m[3] + '-' + mo.padStart(2, '0') + '-' + d.padStart(2, '0'); };
   const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
   const money = (v) => { const n = num(v); return n == null ? null : Math.round(n * 100) / 100; };
   const subunits = (v, ratio = 100) => { const n = num(v); return n == null ? null : Math.round(n) / ratio; };
