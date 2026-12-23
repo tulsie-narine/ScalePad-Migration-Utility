@@ -1854,7 +1854,7 @@ async function tplFollowUpMapper(src, warnings) {
   const tally = (kind) => [...refs.values()].filter((r) => r.kind === kind).reduce((n, r) => n + r.count, 0);
 
   if (kinds.has('Initiative')) {
-    const [sl, dl] = await Promise.all([tenantList('source', '/cs/v1/initiative-templates'), tenantList('dest', '/cs/v1/initiative-templates')]);
+    const [sl, dl] = await Promise.all([tenantList('source', '/cs/v1/initiative-templates?visibility=all'), tenantList('dest', '/cs/v1/initiative-templates?visibility=all')]);
     const byName = new Map(dl.map((t) => [tplNorm(t.name), t.initiative_template_id]));
     let destTags = null;
     for (const [ref, r] of refs) {
@@ -2270,28 +2270,66 @@ async function tenantAccountSetup({ types = [], userMap } = {}) {
       create: async (t) => (await tenantFetch('dest', '/app/v1/task-templates', { method: 'POST', body: { task_template: { title: t.title, description_json: t.description_json || null, category: t.category || null } } }))?.task_template_id });
   });
 
+  // Initiative templates are listed with visibility=all: by default ScalePad leaves out the built-in
+  // templates an account has hidden, and a goal template can still link to those.
+  const initDestByName = new Map();
+  const copyInitTemplate = async (x) => (await tenantFetch('dest', '/cs/v1/initiative-templates', { method: 'POST', body: { initiative_template: {
+    name: x.name, executive_summary_json: x.executive_summary_json || null, business_value_json: x.business_value_json || null,
+    budget_line_items: cleanLines(x.budget_line_items), recurring_line_items: cleanLines(x.recurring_line_items),
+    action_items: x.action_items || [], estimated_hours: x.estimated_hours || null,
+    tag_ids: (x.tags || []).map((g) => maps.tags[g.tag_id]).filter(Boolean),
+    budget_model: x.budget_model || null, cost_type: x.cost_type || null, recurrence: x.recurrence ?? null, duration: x.duration ?? null,
+  } } }))?.initiative_template_id;
   await step('initiativeTemplates', async () => {
-    const [s, d] = await Promise.all([tenantList('source', '/cs/v1/initiative-templates'), tenantList('dest', '/cs/v1/initiative-templates')]);
+    const [s, d] = await Promise.all([tenantList('source', '/cs/v1/initiative-templates?visibility=all'), tenantList('dest', '/cs/v1/initiative-templates?visibility=all')]);
+    for (const t of d) if (t.name) initDestByName.set(norm(t.name), t.initiative_template_id);
     await sync('initiativeTemplates', s, d, { keyOf: (t) => t.name, srcId: (t) => t.initiative_template_id, dstId: (t) => t.initiative_template_id, mapName: 'initiativeTemplates', creatable: own,
-      create: async (t) => {
-        const x = (await tenantFetch('source', '/cs/v1/initiative-templates/' + t.initiative_template_id))?.initiative_template || t;
-        return (await tenantFetch('dest', '/cs/v1/initiative-templates', { method: 'POST', body: { initiative_template: {
-          name: x.name, executive_summary_json: x.executive_summary_json || null, business_value_json: x.business_value_json || null,
-          budget_line_items: cleanLines(x.budget_line_items), recurring_line_items: cleanLines(x.recurring_line_items),
-          action_items: x.action_items || [], estimated_hours: x.estimated_hours || null,
-          tag_ids: (x.tags || []).map((g) => maps.tags[g.tag_id]).filter(Boolean),
-          budget_model: x.budget_model || null, cost_type: x.cost_type || null, recurrence: x.recurrence ?? null, duration: x.duration ?? null,
-        } } }))?.initiative_template_id;
-      } });
+      create: async (t) => copyInitTemplate((await tenantFetch('source', '/cs/v1/initiative-templates/' + t.initiative_template_id))?.initiative_template || t) });
   });
 
+  // A goal template needs at least one initiative template. Find each linked one in the destination,
+  // copying the partner's own ones when Initiative templates weren't selected or the list missed them.
+  const initResolved = {};
+  const initTemplateFor = async (i, goalTitle) => {
+    const sid = i.initiative_template_id;
+    if (maps.initiativeTemplates[sid]) return maps.initiativeTemplates[sid];
+    if (sid in initResolved) return initResolved[sid];
+    let id = null;
+    try {
+      const x = (await tenantFetch('source', '/cs/v1/initiative-templates/' + encodeURIComponent(sid)))?.initiative_template;
+      if (x) {
+        id = initDestByName.get(norm(x.name)) || null;
+        if (!id && x.scope === 'Application') {
+          id = (await tenantFetch('dest', '/cs/v1/initiative-templates/' + encodeURIComponent(sid)).catch(() => null))?.initiative_template?.initiative_template_id || null;
+        }
+        if (!id && own(x)) {
+          id = await copyInitTemplate(x);
+          if (id) { bump('initiativeTemplates', 'created'); out.warnings.push('Initiative template "' + x.name + '" was copied because goal template "' + goalTitle + '" uses it.'); }
+        }
+        if (id) initDestByName.set(norm(x.name), id);
+      }
+    } catch (error) { /* reported by the goal template as missing */ }
+    if (id) maps.initiativeTemplates[sid] = id;
+    return (initResolved[sid] = id);
+  };
+
   await step('goalTemplates', async () => {
-    const [s, d] = await Promise.all([tenantList('source', '/cs/v1/goal-templates'), tenantList('dest', '/cs/v1/goal-templates')]);
+    const [s, d] = await Promise.all([tenantList('source', '/cs/v1/goal-templates?visibility=all'), tenantList('dest', '/cs/v1/goal-templates?visibility=all')]);
     await sync('goalTemplates', s, d, { keyOf: (t) => t.title, srcId: (t) => t.goal_template_id, dstId: (t) => t.goal_template_id, mapName: 'goalTemplates', creatable: own,
       create: async (t) => {
         const x = (await tenantFetch('source', '/cs/v1/goal-templates/' + t.goal_template_id))?.goal_template || t;
-        const initIds = (x.initiative_templates || []).map((i) => maps.initiativeTemplates[i.initiative_template_id]).filter(Boolean);
-        if (!initIds.length) throw new Error('none of its initiative templates exist in the destination; include Initiative templates.');
+        const linked = x.initiative_templates || [];
+        const initIds = [], missing = [];
+        for (const i of linked) {
+          const id = await initTemplateFor(i, x.title);
+          if (id) { if (!initIds.includes(id)) initIds.push(id); } else missing.push(i.name || i.initiative_template_id);
+        }
+        if (!initIds.length) {
+          throw new Error(linked.length
+            ? 'its initiative templates (' + missing.join(', ') + ') couldn’t be found or copied in the destination.'
+            : 'it has no initiative templates, and ScalePad CS needs at least one.');
+        }
+        if (missing.length) out.warnings.push('Goal template "' + x.title + '" was copied without ' + missing.length + ' initiative template(s) that couldn’t be found or copied: ' + missing.join(', ') + '.');
         return (await tenantFetch('dest', '/cs/v1/goal-templates', { method: 'POST', body: { goal_template: {
           title: x.title, description: x.description || null, initiative_template_ids: initIds,
           outcome_ids: (x.outcomes || []).map((o) => maps.outcomes[o.outcome_id]).filter(Boolean),
