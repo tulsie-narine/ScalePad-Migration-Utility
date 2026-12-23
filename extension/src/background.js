@@ -2174,6 +2174,31 @@ async function tenantRaw(side, path, init = {}) {
 }
 
 /**
+ * A copied note's body. ScalePad's Create Note API sets the author and date to the API key's user and now,
+ * so the original author and date go in a first line of the note.
+ */
+function tenantNoteBody(n) {
+  let doc = null;
+  try { doc = n.description_json ? JSON.parse(n.description_json) : null; } catch { doc = null; }
+  if (!doc || doc.type !== 'doc') {
+    const raw = typeof n.description_json === 'string' && !doc ? n.description_json.trim() : '';
+    doc = { type: 'doc', content: raw ? [{ type: 'paragraph', content: [{ type: 'text', text: raw }] }] : [] };
+  }
+  if (!Array.isArray(doc.content)) doc.content = [];
+  const who = String(n.created_by?.label || '').trim();
+  const at = n.created_at ? new Date(n.created_at) : null;
+  const when = at && !isNaN(at) ? at.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  if (who || when) {
+    const text = 'Originally written' + (who ? ' by ' + who : '') + (when ? ' on ' + when : '') + '.';
+    const first = doc.content[0];
+    const already = first?.type === 'paragraph' && (first.content || []).map((c) => c.text || '').join('').startsWith('Originally written');
+    if (!already) doc.content.unshift({ type: 'paragraph', content: [{ type: 'text', text }] });
+  }
+  if (!doc.content.length) doc.content.push({ type: 'paragraph' });
+  return JSON.stringify(doc);
+}
+
+/**
  * Copy account-level setup from source to destination and build source→destination id maps
  * (tags, statuses, outcomes, meeting types, templates). Existing destination items with the same
  * name are reused, never duplicated. Types not selected are still matched so client records can map to them.
@@ -2728,7 +2753,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
       const lk = dst.id + '|note|' + nid;
       if (ledger[lk]) { bump('notes', 'skipped'); continue; }
       try {
-        const created = await tenantFetch('dest', '/lifecycle-manager/v1/notes', { method: 'POST', body: { client_key: { id: dst.id }, title: n.title || 'Note', description_json: n.description_json || null } });
+        const created = await tenantFetch('dest', '/lifecycle-manager/v1/notes', { method: 'POST', body: { client_key: { id: dst.id }, title: n.title || null, description_json: tenantNoteBody(n) } });
         await record(lk, created.id || created.note_id);
         bump('notes', 'created');
       } catch (error) { bump('notes', 'failed'); out.errors.push('Note "' + (n.title || nid) + '": ' + error.message); }
@@ -2945,7 +2970,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
         // A meeting's note may not be in the client's notes list, so copy it here when it wasn't copied.
         if (!d) {
           try {
-            const created = await tenantFetch('dest', '/lifecycle-manager/v1/notes', { method: 'POST', body: { client_key: { id: dst.id }, title: n.title || 'Note', description_json: n.description_json || null } });
+            const created = await tenantFetch('dest', '/lifecycle-manager/v1/notes', { method: 'POST', body: { client_key: { id: dst.id }, title: n.title || null, description_json: tenantNoteBody(n) } });
             d = created.id || created.note_id;
             await record(nlk, d);
             bump('notes', 'created');
