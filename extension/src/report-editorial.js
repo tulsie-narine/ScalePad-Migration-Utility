@@ -177,19 +177,72 @@
       detail: soon.length ? { title: 'Renewals to plan for', columns: [{ label: 'Agreement', w: 3 }, { label: 'Ends', w: 1.2 }, { label: 'Status', w: 1.1 }], rows: soon.slice(0, 6).map((c) => [{ c: c.title, bold: true }, RB().fmtDate(c.end_at || c.billing?.next_due_at) || '—', { pill: c.is_expired ? ['Expired', ACT] : ['Renews soon', WATCH] }]) } : null,
     };
   };
+  // Ratings, worst to best; anything else (Unknown, Not applicable) is left out of the counts.
+  const RATING = { atrisk: 0, no: 0, unsatisfactory: 0, needsattention: 1, partial: 1, acceptablerisk: 2, acceptable: 2, satisfactory: 2, yes: 2 };
+  const rk = (v) => { const k = String(v || '').replace(/[\s_-]/g, '').toLowerCase(); return k in RATING ? RATING[k] : null; };
+  const RATING_TEXT = ['At risk', 'Needs attention', 'Satisfactory'];
   DIGEST.Assessments = (d) => {
-    const a = (d.assessment_reports || [])[0] || {};
-    const qs = (a.categories || []).flatMap((c) => (c.questions || []).map((q) => ({ ...q, category: c.title })));
-    const weak = qs.filter((q) => /atrisk|needsattention|unsatisfactory|no$/i.test(String(q.rating || q.selected_criterion).replace(/\s/g, '')));
-    const strong = qs.filter((q) => /satisfactory|yes|acceptable/i.test(String(q.rating || q.selected_criterion)) && !weak.includes(q));
+    const reports = d.assessment_reports || [];
+    const a = reports.find((r) => r.report_type === 'Comparison') || reports[0] || {};
+    const others = reports.filter((r) => r !== a).length;
+    const name = a.assessment_title || a.title || 'Assessment';
+    const more = others ? `The appendix has ${plural(others, 'other assessment')} from this section.` : '';
+    if (a.report_type === 'Comparison') {
+      const was = a.previous_assessment || {}; const now = a.current_assessment || {};
+      const day = (x) => (x.evaluated_at ? new Date(x.evaluated_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+      const qs = (a.categories || []).flatMap((c) => (c.questions || []).map((q) => ({ ...q, category: c.title, before: rk(q.previous_rating ?? q.previous_selected_criterion), after: rk(q.current_rating ?? q.current_selected_criterion) })));
+      const better = qs.filter((q) => q.before != null && q.after != null && q.after > q.before);
+      const worse = qs.filter((q) => q.before != null && q.after != null && q.after < q.before);
+      const open = qs.filter((q) => q.after != null && q.after < 2);
+      const diff = isNum(a.score_difference) ? a.score_difference : (isNum(now.score) && isNum(was.score) ? now.score - was.score : null);
+      const pts = (v) => (v >= 0 ? '+' : '−') + Math.round(Math.abs(v)) + ' pts';
+      const cats = (a.categories || []).filter((c) => isNum(c.current_assessment?.score));
+      const rows = [...worse, ...open.filter((q) => !worse.includes(q)), ...better.filter((q) => !open.includes(q))].slice(0, 6);
+      return {
+        stats: [{ value: p0(now.score), label: 'Score now', note: day(now) }, isNum(was.score) ? { value: p0(was.score), label: 'Last time', note: day(was) } : null, isNum(diff) ? { value: pts(diff), label: 'Change' } : null, { value: n0(open.length), label: 'Still to improve' }].filter(Boolean),
+        status: worse.length ? 'watch' : byPct(now.score, 85, 65),
+        glance: { value: p0(now.score), text: `${name} score${isNum(diff) ? `, ${diff >= 0 ? 'up' : 'down'} ${Math.round(Math.abs(diff))} points since ${day(was) || 'last time'}` : ''}; ${plural(open.length, 'area')} still to improve.` },
+        takeaways: [
+          better.length ? `${plural(better.length, 'area')} improved since ${day(was) || 'the last assessment'}${better[0] ? `, including “${clip(better[0].title.replace(/\?$/, ''), 80)}”` : ''}.` : '',
+          worse.length ? `${plural(worse.length, 'area')} slipped back and need a look.` : '',
+          open.length ? `${plural(open.length, 'area is', 'areas are')} not yet where we want them; they are listed below.` : 'Every area is now in good shape.',
+          more,
+        ].filter(Boolean),
+        chart: cats.length > 1 ? { type: 'column', categories: cats.map((c) => c.title), series: [{ name: day(was) || 'Last time', values: cats.map((c) => Math.round(c.previous_assessment?.score ?? 0)) }, { name: day(now) || 'Now', values: cats.map((c) => Math.round(c.current_assessment.score)) }], percent: true, max: 100, showValues: true } : null,
+        detail: rows.length ? { title: 'What changed', columns: [{ label: 'Question', w: 3.4 }, { label: day(was) || 'Before', w: 1.15 }, { label: day(now) || 'Now', w: 1.15 }], rows: rows.map((q) => [{ c: clip(q.title, 110), bold: true }, q.before == null ? '—' : RATING_TEXT[q.before], { pill: [q.after == null ? '—' : RATING_TEXT[q.after], q.after === 2 ? GOOD : q.after === 1 ? WATCH : ACT] }]) } : null,
+      };
+    }
+    const qs = (a.categories || []).flatMap((c) => (c.questions || []).map((q) => ({ ...q, category: c.title, r: rk(q.rating ?? q.selected_criterion) })));
+    const weak = qs.filter((q) => q.r != null && q.r < 2);
+    const strong = qs.filter((q) => q.r === 2);
     return {
       stats: [{ value: p0(a.score), label: 'Overall score' }, { value: n0(strong.length), label: 'In good shape' }, { value: n0(weak.length), label: 'Need attention' }],
       status: byPct(a.score, 85, 65),
-      glance: { value: p0(a.score), text: `${a.assessment_title || a.title || 'Assessment'} score; ${plural(weak.length, 'area')} need attention.` },
-      takeaways: weak.slice(0, 3).map((q) => q.title.replace(/\?$/, '') + ' — ' + (q.public_comment?.comment || 'needs attention') ),
+      glance: { value: p0(a.score), text: `${name} score; ${plural(weak.length, 'area')} need attention.` },
+      takeaways: [...weak.slice(0, 3).map((q) => q.title.replace(/\?$/, '') + ' — ' + (q.public_comment?.comment || 'needs attention')), more].filter(Boolean),
       twoLists: { left: { title: 'What is working', items: strong.slice(0, 6).map((q) => q.title) }, right: { title: 'What needs attention', items: weak.slice(0, 6).map((q) => q.title) } },
     };
   };
+  DIGEST.MicrosoftSecureScore = (d) => {
+    const sn = d.snapshot || {}; const m = d.mfa_status || {}; const act = d.action_summary || {};
+    const up = isNum(sn.previous_percentage) && isNum(sn.score_percentage) ? sn.score_percentage - sn.previous_percentage : null;
+    const hist = (d.history || []).filter((h) => isNum(h.score_percentage)).slice(-12);
+    const todo = (d.improvements || []).filter((i) => !/complete|resolved|risk accepted/i.test(i.status || '')).sort((a, b) => (b.score_impact || 0) - (a.score_impact || 0)).slice(0, 6);
+    const month = (t) => new Date(t + (String(t).length <= 10 ? 'T00:00:00Z' : '')).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+    return {
+      stats: [{ value: p0(sn.score_percentage), label: 'Microsoft Secure Score', note: up != null ? (up >= 0 ? 'up ' : 'down ') + (Math.round(Math.abs(up) * 10) / 10) + ' pts' : '' }, isNum(m.mfa_enabled_percent) ? { value: p0(m.mfa_enabled_percent), label: 'Use multi-factor sign-in' } : null, isNum(m.users_without_mfa) ? { value: n0(m.users_without_mfa), label: 'People without it' } : null, isNum(act.to_address) ? { value: n0(act.to_address), label: 'Settings to improve' } : null].filter(Boolean),
+      status: byPct(sn.score_percentage, 70, 50),
+      glance: { value: p0(sn.score_percentage), text: `against Microsoft’s recommended security settings${up != null ? `, ${up >= 0 ? 'up' : 'down'} ${Math.round(Math.abs(up) * 10) / 10} points` : ''}.` },
+      takeaways: [
+        `Microsoft scores how well your Microsoft 365 is protected. ${hist.length > 1 ? `It has moved from ${p0(hist[0].score_percentage)} to ${p0(hist[hist.length - 1].score_percentage)} since ${month(hist[0].date)}.` : ''}`,
+        isNum(m.users_without_mfa) && m.users_without_mfa > 0 ? `${plural(m.users_without_mfa, 'person', 'people')} still sign in with only a password; turning on multi-factor sign-in for them is the quickest win.` : '',
+        todo[0] ? `The biggest single improvement: ${clip(todo[0].title, 90)}.` : '',
+      ].filter(Boolean),
+      chart: hist.length > 2 ? { type: 'line', categories: hist.map((h) => month(h.date)), series: [{ name: 'Secure Score', values: hist.map((h) => Math.round(h.score_percentage * 10) / 10) }], percent: true, legend: false, showValues: false } : null,
+      detail: todo.length ? { title: 'Most valuable improvements', columns: [{ label: 'Setting', w: 3.6 }, { label: 'Area', w: 1.2 }, { label: 'Points', w: 0.8, align: 'right' }], rows: todo.map((i) => [{ c: clip(i.title, 100), bold: true }, i.category || '—', { c: '+' + n0(i.score_impact ?? (i.max_score || 0) - (i.current_score || 0)), align: 'right' }]) } : null,
+    };
+  };
+  DIGEST.MicrosoftSecureScoreMultiTenant = DIGEST.MicrosoftSecureScore;
   DIGEST.Assets = (d) => {
     const s = d.hardware_report_summary || {};
     const lc = d.hardware_age_distribution?.lifecycle_status_summary || {};
@@ -459,6 +512,7 @@
           parts.push(detailTable(g.detail));
           if (c.component_key === 'Roadmap') (g.timeline || []).forEach((col) => col.items.filter((it) => /proposed/i.test(it.status)).forEach((it) => decisionsAuto.push({ text: `Approve “${it.title}”`, detail: [col.label, it.cost].filter(Boolean).join(' · '), rank: 1, kind: 'roadmap' })));
           if (c.component_key === 'Contracts') (c.output.data.services || []).concat(c.output.data.third_party_contracts || []).filter((x) => x.is_expiring_soon && x.billing?.is_auto_renew === false).forEach((x) => decisionsAuto.push({ text: `Decide on renewing “${x.title}”`, detail: x.end_at ? 'Ends ' + RB().fmtDate(x.end_at) : '', rank: 2, kind: 'contract' }));
+          if (/^MicrosoftSecureScore/.test(c.component_key) && c.output.data.mfa_status?.users_without_mfa > 0) decisionsAuto.push({ text: `Agree to turn on multi-factor sign-in for ${plural(c.output.data.mfa_status.users_without_mfa, 'person', 'people')}`, detail: 'The quickest way to raise the Microsoft Secure Score and protect accounts', rank: 2, kind: 'fix' });
           if (c.component_key === 'Assets' && c.output.data.hardware_report_summary?.replacement_due) decisionsAuto.push({ text: `Agree a replacement plan for ${plural(c.output.data.hardware_report_summary.replacement_due, 'device')}`, detail: 'Spread over the coming quarters to even out the cost', rank: 3, kind: 'assets' });
         }
         body = parts.join('');
@@ -479,7 +533,7 @@
           })
           + (lines.length > shown.length ? para(run(`${lines.length - shown.length} more areas are in good shape; see the appendix for the detail.`, { size: 8, color: P.muted, italic: true }), { after: 160 }) : '')
           + takeawayBox(status, attention.length ? attention.slice(0, 3).map((l) => `${l.area}: ${clip(l.text, 140)}.`) : ['Every area we monitor is in good shape.'], 'Where to focus');
-        attention.filter((l) => l.status === 'act').slice(0, 2).forEach((l) => decisionsAuto.push({ text: `Fix: ${l.area.toLowerCase()}`, detail: clip(l.text, 90), rank: 2, kind: 'fix' }));
+        attention.filter((l) => l.status === 'act').slice(0, 2).forEach((l) => decisionsAuto.push({ text: `Improve ${l.area.charAt(0).toLowerCase() + l.area.slice(1)}`.replace(/^Improve microsoft/, 'Improve Microsoft'), detail: clip(l.text, 90), rank: 2, kind: 'fix' }));
       }
       const standfirst = summary || (glance ? (glance.value && !/^\d+\/\d+$/.test(glance.value) && /^of |^items |^compliance |^Spent|^Planned|^Microsoft|^online|^\w+ from/.test(glance.text) ? glance.value + ' ' + glance.text : glance.text) : '');
       chapters.push({ name: s.name, num: idx + 1, xml: opener(idx + 1, s.name, standfirst, status) + body, glance, status });
