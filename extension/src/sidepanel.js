@@ -1728,16 +1728,17 @@ const UTILITY_RENDERERS = {
   'template-responses': renderTemplateResponses,
   'controlmap-tenant': renderControlMapTenant,
   'psa-send-to-am': renderPsaSendToAm,
+  'report-studio': renderReportStudio,
 };
 
 // ----- Send to Account Manager (PSA ticket → ScalePad CS task) -----
 // Sets up, in the customer's PSA, a ticket button that hands a ticket to the client's account team
-// as a ScalePad CS task. Halo is built; Autotask and ConnectWise follow (they need a Cloudflare Worker).
+// as a ScalePad CS task. Halo runs inside Halo; Autotask and ConnectWise relay through a Cloudflare Worker.
 
 const PSA_OPTIONS = [
   { id: 'halo', name: 'Halo PSA', badge: 'HA', logo: '../icons/halo-psa-logo.png', status: 'ready', how: 'Runs entirely inside Halo: a ticket button, an integration and a runbook.' },
   { id: 'autotask', name: 'Autotask PSA', badge: 'AT', logo: '../icons/autotask-logo.png', status: 'ready', how: 'Ticket fields and a webhook, relayed to ScalePad by a small Cloudflare Worker.' },
-  { id: 'connectwise', name: 'ConnectWise PSA', badge: 'CW', logo: '../icons/connectwise-psa-logo.png', status: 'planned', how: 'Ticket custom fields and a callback, relayed to ScalePad by a small Cloudflare Worker.' },
+  { id: 'connectwise', name: 'ConnectWise PSA', badge: 'CW', logo: '../icons/connectwise-psa-logo.png', status: 'ready', how: 'Ticket custom fields and a callback, relayed to ScalePad by a small Cloudflare Worker.' },
 ];
 
 function psaState() {
@@ -1971,6 +1972,159 @@ function renderPsaAutotask() {
     a.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: a.error })) : '');
 }
 
+// --- ConnectWise: three ticket custom fields + a Cloudflare Worker that registers its own callback ---
+
+function cwState() {
+  if (!state.psaCw) state.psaCw = { status: null, loading: false, busy: false, error: null, form: { site: 'na.myconnectwise.net', worker: 'scalepad-cs-connectwise' }, scan: null, roles: null, plan: null, result: null, health: null, removed: null, phase: '' };
+  return state.psaCw;
+}
+
+async function cwInit() {
+  const w = cwState();
+  if (w.status || w.loading) return;
+  w.loading = true;
+  const res = await send({ type: 'CW_SETUP_STATUS' });
+  w.loading = false;
+  w.status = res.ok ? res.data : { connected: false };
+  rerenderPsa();
+  if (w.status.connected) cwScanRun();
+}
+
+async function cwConnectRun() {
+  const w = cwState();
+  const v = (id) => ($(id)?.value || '').trim();
+  const payload = { site: v('cwSite') || 'na.myconnectwise.net', companyId: v('cwCompany'), publicKey: v('cwPublic'), privateKey: v('cwPrivate'), clientId: v('cwClientId'), cfAccount: v('cwCfAccount'), cfToken: v('cwCfToken'), worker: v('cwWorker') || 'scalepad-cs-connectwise' };
+  w.form = { ...w.form, site: payload.site, companyId: payload.companyId, publicKey: payload.publicKey, clientId: payload.clientId, cfAccount: payload.cfAccount, worker: payload.worker };
+  const granted = await chrome.permissions.request({ origins: ['https://*.myconnectwise.net/*', 'https://*.connectwisedev.com/*', 'https://api.cloudflare.com/*', 'https://*.workers.dev/*'] }).catch(() => false);
+  if (!granted) { w.error = 'Chrome access to ConnectWise, Cloudflare and workers.dev is needed.'; return rerenderPsa(); }
+  w.busy = true; w.error = null; w.phase = 'Checking ConnectWise and Cloudflare…'; rerenderPsa();
+  const res = await sendTracked('cw-connect', 'Connecting ConnectWise', 'Checking ConnectWise and Cloudflare…', { type: 'CW_SETUP_CONNECT', payload });
+  w.busy = false; w.phase = '';
+  if (!res.ok) { w.error = res.error; return rerenderPsa(); }
+  w.status = res.data;
+  await recordEvent('Connected ConnectWise for Send to Account Manager', res.data.site);
+  rerenderPsa();
+  cwScanRun();
+}
+
+async function cwScanRun() {
+  const w = cwState();
+  w.busy = true; w.error = null; w.plan = null; w.phase = 'Reading ConnectWise, Cloudflare and ScalePad CS…'; rerenderPsa();
+  const res = await sendTracked('cw-scan', 'Reading ConnectWise', 'Reading ConnectWise, Cloudflare and ScalePad CS…', { type: 'CW_SETUP_SCAN' });
+  w.busy = false; w.phase = '';
+  if (!res.ok) { w.error = res.error; return rerenderPsa(); }
+  w.scan = res.data;
+  w.roles = new Set(res.data.roles);
+  rerenderPsa();
+}
+
+async function cwRun(dryRun) {
+  const w = cwState();
+  if (!dryRun && !confirm('Set up Send to Account Manager for ConnectWise?\n\nThis deploys the Worker "' + (w.form.worker || 'scalepad-cs-connectwise') + '" to your Cloudflare account, and registers a ticket callback.')) return;
+  w.busy = true; w.error = null; w.phase = dryRun ? 'Working out the changes…' : 'Setting up… deploying the Worker can take a minute.'; rerenderPsa();
+  const res = await sendTracked('cw-run', 'Setting up ConnectWise', 'Applying the changes. Deploying the Worker can take a minute…', { type: 'CW_SETUP_RUN', payload: { roles: [...w.roles], dryRun } });
+  w.busy = false; w.phase = '';
+  if (!res.ok) { w.error = res.error; return rerenderPsa(); }
+  if (dryRun) w.plan = res.data; else { w.result = res.data; w.plan = null; await recordEvent('Set up Send to Account Manager in ConnectWise', res.data.workerUrl); await cwScanRun(); }
+  rerenderPsa();
+}
+
+async function cwHealthRun() {
+  const w = cwState();
+  w.busy = true; w.error = null; w.phase = 'Checking the Worker…'; rerenderPsa();
+  const res = await sendTracked('cw-health', 'Checking the Worker', 'Checking the Worker…', { type: 'CW_SETUP_HEALTH' });
+  w.busy = false; w.phase = '';
+  if (!res.ok) w.error = res.error; else w.health = res.data;
+  rerenderPsa();
+}
+
+async function cwUninstallRun() {
+  const w = cwState();
+  if (!confirm('Remove the ConnectWise setup this utility created?\n\nThe Cloudflare Worker is deleted and the ticket callback is deleted (or switched off, if the API member may not delete callbacks). The three ticket fields stay; delete them in Setup Tables › Custom Fields if you no longer want them. Tasks already in ScalePad CS stay.')) return;
+  w.busy = true; w.error = null; w.phase = 'Removing…'; rerenderPsa();
+  const res = await sendTracked('cw-uninstall', 'Removing the ConnectWise setup', 'Removing what the setup created…', { type: 'CW_SETUP_UNINSTALL' });
+  w.busy = false; w.phase = '';
+  if (!res.ok) { w.error = res.error; return rerenderPsa(); }
+  w.removed = res.data; w.result = null;
+  cwScanRun();
+}
+
+function renderPsaConnectWise() {
+  const w = cwState();
+  if (!w.status) queueMicrotask(cwInit);
+  const connected = !!w.status?.connected;
+  const input = (id, label, type, value, placeholder, help) => h('div', { class: 'field' },
+    h('label', { class: 'field-label', for: id, text: label }),
+    h('input', { id, class: 'input', type, autocomplete: 'off', spellcheck: 'false', value: value || '', placeholder: placeholder || '' }),
+    help ? h('span', { class: 'field-help', text: help }) : '');
+
+  const before = guideCard('cw-before', { remember: true });
+
+  const connectCard = h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: connected ? 'ConnectWise and Cloudflare connected' : 'Connect ConnectWise and Cloudflare' }),
+    connected
+      ? h('div', {}, h('p', { class: 'muted', text: (w.status.site ? w.status.site + ' · ' : '') + 'Worker: ' + (w.scan?.workerUrl || w.status.workerUrl || w.status.worker) + ' · kept for this browser session only.' }),
+        h('div', { class: 'btn-row' },
+          h('button', { class: 'btn btn-secondary btn-sm', type: 'button', disabled: w.busy, onclick: cwScanRun }, 'Check again'),
+          h('button', { class: 'link-btn', type: 'button', onclick: async () => { await send({ type: 'CW_SETUP_DISCONNECT' }); state.psaCw = null; rerenderPsa(); } }, 'Disconnect')))
+      : h('div', {},
+        input('cwSite', 'ConnectWise site', 'text', w.form.site, 'na.myconnectwise.net', 'The address you sign in to: na, eu, au or za.myconnectwise.net.'),
+        input('cwCompany', 'Company ID', 'text', w.form.companyId, '', 'The company you type when you sign in to ConnectWise.'),
+        input('cwPublic', 'API member public key', 'text', w.form.publicKey),
+        input('cwPrivate', 'API member private key', 'password'),
+        input('cwClientId', 'Developer Client ID', 'text', w.form.clientId, '', 'The GUID from developer.connectwise.com.'),
+        input('cwCfAccount', 'Cloudflare account ID', 'text', w.form.cfAccount),
+        input('cwCfToken', 'Cloudflare API token', 'password', '', '', 'Kept in memory for this browser session only.'),
+        input('cwWorker', 'Worker name', 'text', w.form.worker, 'scalepad-cs-connectwise'),
+        h('button', { class: 'btn btn-primary btn-block', type: 'button', disabled: w.busy, onclick: cwConnectRun }, w.busy ? 'Connecting…' : 'Connect')));
+
+  const s = w.scan;
+  const f = s?.existing?.fields || {};
+  const readiness = connected && s ? h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Readiness' }),
+    h('p', { class: 'muted small', text: 'Each task is created on the ScalePad CS client with the same name as the ticket’s ConnectWise company (exact match, then ignoring capitals).' }),
+    h('p', {}, h('strong', { text: s.pairing.paired + ' of ' + s.pairing.companies }), ' ConnectWise companies match a ScalePad CS client.'),
+    s.pairing.unpaired.length ? h('details', { class: 'q-weights' }, h('summary', {}, s.pairing.unpaired.length + ' with no ScalePad CS client of that name'), h('p', { class: 'muted small', text: s.pairing.unpaired.slice(0, 60).join(' · ') })) : '',
+    h('p', { class: 'muted small', style: 'margin-top:8px', text: 'Already there: ' + ([f.role && 'role field', f.note && 'note field', f.send && 'Send checkbox', s.existing.worker && 'Worker'].filter(Boolean).join(', ') || 'nothing yet') + '.' }),
+    !(f.role && f.note && f.send) ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: 'ConnectWise’s API can’t add fields to the Service Ticket screen. Create the missing fields by hand (see the guide below), save a ticket on a board that shows them, then click Check again.' })) : '',
+    h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Roles in the dropdown' }),
+      h('div', { class: 'type-grid' }, ...s.roles.map((r) => {
+        const box = h('input', { type: 'checkbox' });
+        box.checked = w.roles.has(r);
+        box.addEventListener('change', () => { box.checked ? w.roles.add(r) : w.roles.delete(r); w.plan = null; });
+        return h('label', { class: 'toggle-chip' }, box, r);
+      })),
+      h('span', { class: 'field-help', text: 'Your ScalePad CS account-team roles. Values already in an existing dropdown are kept.' })),
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn btn-secondary', type: 'button', disabled: w.busy || !w.roles.size, onclick: () => cwRun(true) }, 'Preview'),
+      h('button', { class: 'btn btn-primary', type: 'button', disabled: w.busy || !w.plan, onclick: () => cwRun(false) }, 'Set up'),
+      s.existing.installedByUtility ? h('button', { class: 'btn btn-secondary', type: 'button', disabled: w.busy, onclick: cwHealthRun }, 'Health check') : '',
+      s.existing.installedByUtility ? h('button', { class: 'btn btn-secondary', type: 'button', disabled: w.busy, onclick: cwUninstallRun }, 'Uninstall') : '')) : '';
+
+  const box = (title, data) => h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'), h('div', {}, h('strong', { text: title }),
+    h('ul', { class: 'run-warnings' }, ...data.plan.map((x) => h('li', { text: x.step + ': ' + x.what }))),
+    ...(data.notes || []).map((n) => h('p', { class: 'muted small', text: n }))));
+  const flag = (v) => (v === true ? '✓' : v === false ? '✗' : String(v));
+  const healthBox = (hd) => hd ? h('div', { class: 'callout callout-info', style: 'display:block' }, h('strong', { text: 'Worker health' }),
+    h('p', { class: 'muted small', text: 'Secrets loaded: ' + flag(Object.values(hd.secrets || {}).every(Boolean)) + ' · ConnectWise: ' + flag(hd.connectwiseOk) + ' · ScalePad: ' + flag(hd.scalepadOk) + (hd.match !== undefined ? ' · Client match: ' + (hd.match ? hd.match.label : 'none') : '') })) : '';
+
+  const needFields = (s && !(f.role && f.note && f.send)) || w.result?.manual?.length;
+  const fieldsGuide = connected && needFields ? guideCard('cw-fields', { remember: true }) : '';
+  const after = w.result ? guideCard('cw-finish', { remember: true }) : '';
+
+  return h('div', {},
+    before, connectCard, readiness, fieldsGuide,
+    w.plan ? box('Preview: nothing has been changed yet', w.plan) : '',
+    w.result ? box('Set up complete', w.result) : '',
+    w.result ? healthBox(w.result.health) : '',
+    w.result?.setup ? h('p', { class: 'muted small', text: 'Callback ' + (w.result.setup.callbackId || '?') + (w.result.setup.created ? ' created' : ' reused') + (w.result.setup.reactivated ? ' and switched back on' : '') }) : '',
+    healthBox(w.health),
+    after,
+    w.removed ? h('div', { class: 'callout callout-info', style: 'display:block' }, h('strong', { text: 'Removed' }), h('ul', { class: 'run-warnings' }, ...w.removed.done.map((d) => h('li', { text: d })), ...w.removed.errors.map((e) => h('li', { text: e })))) : '',
+    w.busy && w.phase ? h('p', { class: 'muted small', 'aria-live': 'polite', text: w.phase }) : '',
+    w.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: w.error })) : '');
+}
+
 function renderPsaSendToAm() {
   const p = psaState();
   const picker = h('section', { class: 'card' },
@@ -1983,6 +2137,7 @@ function renderPsaSendToAm() {
     h('span', {}, h('strong', { text: o.name }), h('small', { text: o.how })),
     statusChip(o.status)))));
   if (p.psa === 'autotask') return h('div', {}, picker, renderPsaAutotask());
+  if (p.psa === 'connectwise') return h('div', {}, picker, renderPsaConnectWise());
   if (p.psa !== 'halo') return h('div', {}, picker);
   if (!p.status) queueMicrotask(psaHaloInit);
   const connected = !!p.status?.connected;
@@ -2250,6 +2405,398 @@ function renderControlMapTenant() {
     t.result ? cmtCountsBlock('Migration complete', t.result) : '',
     t.busy && t.phase ? h('p', { class: 'muted small', text: t.phase }) : '',
     t.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: t.error })) : '');
+}
+
+// ----- Executive Report Studio (deliverable → branded Word report) -----
+// Reads one ScalePad CS deliverable (sections, components and their last snapshot) and writes a
+// short, plain-language .docx for a non-technical reader (report-editorial.js), with the meeting's agenda,
+// a recap of the previous meeting and the decisions needed. Nothing is written to ScalePad CS.
+// The brand kit is saved locally so the operator sets it up once.
+
+const REPORT_BRAND_KEY = 'reportBrandKit';
+const REPORT_FONTS = ['Calibri', 'Aptos', 'Arial', 'Segoe UI', 'Helvetica', 'Georgia', 'Cambria', 'Garamond', 'Verdana', 'Trebuchet MS', 'Century Gothic', 'Tahoma'];
+const REPORT_BRAND_DEFAULT = {
+  company: '', preparedBy: '', logo: null, primary: '#0A1C2B', accent: '#489D7E', headFont: 'Georgia', bodyFont: 'Calibri',
+  headerText: '', footerText: '', confidentiality: 'Confidential: prepared for the named client only.', closing: '',
+};
+
+function reportState() {
+  if (!state.report) {
+    state.report = {
+      brand: null, clients: null, clientsLoading: false, search: '', clientId: '', clientName: '',
+      deliverables: null, delivLoading: false, deliverableId: '', deliverable: null, delivBusy: false, sections: new Set(),
+      options: { page: navigator.language && /^en-US/i.test(navigator.language) ? 'letter' : 'a4', execSummary: true, appendix: false, kicker: '', date: '' },
+      meetings: null, meetingsLoading: false, thisId: '', prevId: '', meetingBusy: false,
+      meeting: { when: '', attendees: '', agenda: '', previousTitle: '', previousWhen: '', recap: '', actions: [], next: '' },
+      busy: false, error: null, done: null,
+    };
+  }
+  return state.report;
+}
+const rerenderReport = () => { if (state.view === 'utility' && state.utilityId === 'report-studio') { const y = $('main').scrollTop; renderUtility(); $('main').scrollTop = y; } };
+
+async function reportLoadBrand() {
+  const r = reportState();
+  const got = await chrome.storage.local.get(REPORT_BRAND_KEY);
+  r.brand = { ...REPORT_BRAND_DEFAULT, ...(got[REPORT_BRAND_KEY] || {}) };
+  rerenderReport();
+}
+let reportSaveTimer = null;
+function reportSaveBrand() {
+  clearTimeout(reportSaveTimer);
+  reportSaveTimer = setTimeout(() => chrome.storage.local.set({ [REPORT_BRAND_KEY]: reportState().brand }), 300);
+}
+
+async function reportLoadClients() {
+  const r = reportState();
+  r.clientsLoading = true;
+  rerenderReport();
+  const res = await send({ type: 'LIST_LMX_CLIENTS' });
+  r.clientsLoading = false;
+  if (res.ok) r.clients = (res.data || []).map((x) => ({ id: x.id, name: x.label || x.name || x.id })).sort((a, b) => a.name.localeCompare(b.name));
+  else r.error = res.error || 'Could not load clients.';
+  rerenderReport();
+}
+
+async function reportPickClient(id) {
+  const r = reportState();
+  r.clientId = id;
+  r.clientName = (r.clients || []).find((c) => c.id === id)?.name || '';
+  r.deliverables = null; r.deliverableId = ''; r.deliverable = null; r.done = null; r.error = null;
+  r.meetings = null; r.thisId = ''; r.prevId = '';
+  r.meeting = { when: '', attendees: '', agenda: '', previousTitle: '', previousWhen: '', recap: '', actions: [], next: '' };
+  if (!id) return rerenderReport();
+  reportLoadMeetings(id);
+  r.delivLoading = true;
+  rerenderReport();
+  const res = await send({ type: 'REPORT_DELIVERABLES', payload: { clientId: id } });
+  r.delivLoading = false;
+  if (res.ok) r.deliverables = res.data;
+  else r.error = res.error;
+  rerenderReport();
+}
+
+async function reportPickDeliverable(id) {
+  const r = reportState();
+  r.deliverableId = id; r.deliverable = null; r.done = null; r.error = null;
+  if (!id) return rerenderReport();
+  r.delivBusy = true;
+  rerenderReport();
+  const res = await send({ type: 'REPORT_DELIVERABLE', payload: { id } });
+  r.delivBusy = false;
+  if (res.ok) {
+    r.deliverable = res.data;
+    r.sections = new Set((res.data.sections || []).map((s) => s.id));
+  } else r.error = res.error;
+  rerenderReport();
+}
+
+// ProseMirror → one line per paragraph or list item (proseText flattens to a single line).
+function reportProseLines(json) {
+  let doc = json;
+  if (typeof json === 'string') { const t = json.trim(); if (!t.startsWith('{')) return t ? t.split(/\r?\n/) : []; try { doc = JSON.parse(t); } catch { return []; } }
+  const lines = [];
+  const text = (n) => (n.type === 'text' ? n.text || '' : n.type === 'hardBreak' ? ' ' : (n.content || []).map(text).join(''));
+  const walk = (n) => {
+    if (!n) return;
+    if (/^(paragraph|heading)$/.test(n.type)) { const t = text(n).replace(/\s+/g, ' ').trim(); if (t) lines.push(t); return; }
+    (n.content || []).forEach(walk);
+  };
+  walk(doc);
+  return lines;
+}
+const reportWhen = (iso) => (iso ? new Date(iso).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+const reportDay = (iso, utc) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', ...(utc ? { timeZone: 'UTC' } : {}) }) : '');
+
+async function reportLoadMeetings(clientId) {
+  const r = reportState();
+  r.meetingsLoading = true;
+  const res = await send({ type: 'REPORT_MEETINGS', payload: { clientId } });
+  if (r.clientId !== clientId) return;
+  r.meetingsLoading = false;
+  r.meetings = res.ok ? res.data : [];
+  // This meeting: the next one coming up, else the latest. Previous: the latest completed one before it.
+  const now = Date.now();
+  const timed = r.meetings.filter((m) => m.starts_at);
+  const upcoming = timed.filter((m) => Date.parse(m.starts_at) >= now - 12 * 36e5).sort((a, z) => a.starts_at.localeCompare(z.starts_at))[0];
+  const cur = upcoming || timed[0] || null;
+  const prev = timed.filter((m) => m.id !== cur?.id && m.is_complete && (!cur || m.starts_at < cur.starts_at))[0] || null;
+  await Promise.all([reportPickMeeting('this', cur?.id || ''), reportPickMeeting('prev', prev?.id || '')]);
+}
+
+async function reportPickMeeting(which, id) {
+  const r = reportState();
+  const m = r.meeting;
+  if (which === 'this') { r.thisId = id; if (!id) { m.when = ''; m.agenda = ''; m.attendees = ''; } }
+  else { r.prevId = id; if (!id) { m.previousTitle = ''; m.previousWhen = ''; m.recap = ''; m.actions = []; } }
+  if (!id) return rerenderReport();
+  r.meetingBusy = true;
+  rerenderReport();
+  const res = await send({ type: 'REPORT_MEETING_DETAIL', payload: { id } });
+  r.meetingBusy = false;
+  if (!res.ok) { r.error = 'Could not read that meeting: ' + (res.error || 'unknown error'); return rerenderReport(); }
+  const x = res.data;
+  if (which === 'this' && r.thisId === id) {
+    m.when = reportWhen(x.starts_at);
+    m.agenda = (x.agenda ? String(x.agenda).split(/\r?\n/) : reportProseLines(x.agenda_json)).map((l) => l.trim()).filter(Boolean).join('\n');
+    m.attendees = x.attendees.length ? 'With ' + x.attendees.slice(0, 8).join(', ') : '';
+  }
+  if (which === 'prev' && r.prevId === id) {
+    m.previousTitle = x.title; m.previousWhen = reportDay(x.starts_at);
+    m.recap = x.notes.flatMap((n) => reportProseLines(n.description_json)).join('\n');
+    m.actions = x.tasks.map((t) => ({ title: t.title, done: t.done, who: t.who, due: t.due_at ? 'due ' + reportDay(t.due_at, true) : '' }));
+  }
+  rerenderReport();
+}
+
+function reportReadLogo(file) {
+  const r = reportState();
+  if (!file) return;
+  if (file.size > 8 * 1024 * 1024) { r.error = 'That logo is over 8 MB. Use a smaller PNG, JPG or SVG.'; return rerenderReport(); }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    // Re-encode as PNG (SVG and WebP included) at a print-friendly size; Word needs pixels it can embed.
+    const w0 = img.naturalWidth || 600; const h0 = img.naturalHeight || 200;
+    const scale = Math.min(1, 1400 / w0, 700 / h0) || 1;
+    const svgBoost = /svg/i.test(file.type) ? Math.min(3, 1400 / w0) : 1;
+    const s = Math.max(scale, Math.min(svgBoost, 3));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w0 * s)); c.height = Math.max(1, Math.round(h0 * s));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    r.brand.logo = { dataUrl: c.toDataURL('image/png'), width: c.width, height: c.height, name: file.name };
+    reportSaveBrand();
+    rerenderReport();
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); r.error = 'That file could not be read as an image.'; rerenderReport(); };
+  img.src = url;
+}
+
+function reportFileName(r) {
+  const clean = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return (clean(r.clientName || r.deliverable?.client?.name) + ' - ' + clean(r.deliverable?.name || 'Report')).slice(0, 150) + '.docx';
+}
+
+async function reportGenerate() {
+  const r = reportState();
+  if (!r.deliverable || !r.sections.size) return;
+  r.busy = true; r.error = null; r.done = null;
+  rerenderReport();
+  const load = startLoad('report-studio', { title: 'Creating the Word report' });
+  load.progress(0, 'Laying out ' + r.sections.size + ' section(s)…');
+  await new Promise((res) => setTimeout(res, 30));
+  try {
+    const b = r.brand;
+    let logo = null;
+    if (b.logo?.dataUrl) {
+      const bin = atob(b.logo.dataUrl.split(',')[1]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      logo = { bytes, ...window.ReportDocx.imageSize(bytes) };
+    }
+    const m = r.meeting;
+    const out = window.ReportEditorial.build({
+      deliverable: r.deliverable,
+      brand: {
+        company: b.company.trim(), preparedBy: b.preparedBy.trim() || b.company.trim(), logo,
+        colors: { primary: b.primary, accent: b.accent }, fonts: { head: b.headFont, body: b.bodyFont },
+        headerText: b.headerText.trim(), footerText: b.footerText.trim(), confidentiality: b.confidentiality.trim(), closing: b.closing.trim(),
+      },
+      options: {
+        page: r.options.page, execSummary: r.options.execSummary, appendix: r.options.appendix,
+        kicker: r.options.kicker.trim() || undefined, date: r.options.date.trim() || undefined,
+        sectionIds: (r.deliverable.sections || []).filter((s) => r.sections.has(s.id)).map((s) => s.id),
+      },
+      meeting: { when: m.when.trim(), attendees: m.attendees.trim(), agenda: m.agenda, previousTitle: m.previousTitle.trim(), previousWhen: m.previousWhen.trim(), recap: m.recap, actions: m.actions, next: '' },
+    });
+    const name = reportFileName(r);
+    const a = h('a', { href: URL.createObjectURL(new Blob([out.bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })), download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    r.done = { name, size: out.bytes.length, sections: out.sections, warnings: out.warnings };
+    load.finish('Word report ready · ' + name);
+    await recordEvent('Created a Word report', (r.deliverable.name || '') + ' → ' + (r.clientName || ''));
+    showToast('Downloaded ' + name);
+  } catch (e) {
+    r.error = 'Could not create the report: ' + (e?.message || e);
+    load.fail(r.error);
+  }
+  r.busy = false;
+  rerenderReport();
+}
+
+function reportMeetingCard(r) {
+  const m = r.meeting;
+  const meetSel = (which, label) => {
+    const sel = h('select', { class: 'input', 'aria-label': label, disabled: r.meetingsLoading });
+    sel.appendChild(h('option', { value: '', text: r.meetingsLoading ? 'Loading meetings…' : (r.meetings || []).length ? 'None' : 'No meetings for this client' }));
+    for (const x of r.meetings || []) sel.appendChild(h('option', { value: x.id, text: x.title + (x.starts_at ? ' · ' + new Date(x.starts_at).toLocaleDateString() : '') + (x.is_complete ? ' · done' : '') }));
+    sel.value = which === 'this' ? r.thisId : r.prevId;
+    sel.addEventListener('change', () => reportPickMeeting(which, sel.value));
+    return h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), sel);
+  };
+  // What the meeting pages will be filled with; the text itself is edited in Word.
+  const n = (k) => String(m[k] || '').split(/\n/).filter((x) => x.trim()).length;
+  const found = [
+    r.thisId ? (n('agenda') ? n('agenda') + ' agenda item' + (n('agenda') === 1 ? '' : 's') : 'the standard agenda') : '',
+    r.prevId ? (n('recap') ? 'a recap from the previous meeting’s note' : 'a recap to fill in') : '',
+    m.actions.length ? m.actions.length + ' action' + (m.actions.length === 1 ? '' : 's') + ' from last time' : '',
+  ].filter(Boolean);
+  return h('section', { class: 'card' },
+    h('h2', { class: 'card-title', text: 'Meeting' }),
+    h('p', { class: 'muted small', text: 'The agenda, recap, actions from last time, decisions and next steps come from these meetings and the deliverable. Anything missing is left as a placeholder to fill in. Edit the wording in Word.' }),
+    h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 10px' }, meetSel('this', 'This meeting'), meetSel('prev', 'Previous meeting')),
+    r.meetingBusy ? h('p', { class: 'muted small', text: 'Reading the meeting…' }) : found.length ? h('p', { class: 'muted small', text: 'The report will include ' + found.join(', ') + '.' }) : '');
+}
+
+function renderReportStudio() {
+  const r = reportState();
+  if (!r.brand) { queueMicrotask(reportLoadBrand); return h('p', { class: 'muted', text: 'Loading…' }); }
+  if (!r.clients && !r.clientsLoading && !r.error) queueMicrotask(reportLoadClients);
+  const b = r.brand;
+
+  const text = (label, key, placeholder, help) => {
+    const input = h('input', { class: 'input', type: 'text', value: b[key] || '', placeholder: placeholder || '', 'aria-label': label });
+    input.addEventListener('input', () => { b[key] = input.value; reportSaveBrand(); });
+    input.addEventListener('change', rerenderReport);
+    return h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), input, help ? h('span', { class: 'field-help', text: help }) : '');
+  };
+  const color = (label, key) => {
+    const pick = h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(b[key]) ? b[key] : '#000000', 'aria-label': label, style: 'width:42px;height:34px;padding:0;border:1px solid var(--line-strong);border-radius:6px;background:none;cursor:pointer' });
+    const hexIn = h('input', { class: 'input', type: 'text', value: b[key], 'aria-label': label + ' hex', style: 'flex:1;font-family:ui-monospace,monospace' });
+    pick.addEventListener('input', () => { b[key] = pick.value.toUpperCase(); hexIn.value = b[key]; reportSaveBrand(); });
+    pick.addEventListener('change', rerenderReport);
+    hexIn.addEventListener('change', () => { const v = hexIn.value.trim().replace(/^#?/, '#'); if (/^#[0-9a-f]{6}$/i.test(v)) { b[key] = v.toUpperCase(); reportSaveBrand(); } rerenderReport(); });
+    return h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), h('div', { style: 'display:flex;gap:8px;align-items:center' }, pick, hexIn));
+  };
+  const font = (label, key) => {
+    const sel = h('select', { class: 'input', 'aria-label': label });
+    for (const f of REPORT_FONTS) sel.appendChild(h('option', { value: f, text: f }));
+    sel.value = b[key];
+    sel.addEventListener('change', () => { b[key] = sel.value; reportSaveBrand(); rerenderReport(); });
+    return h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), sel);
+  };
+
+  const logoInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/svg+xml,image/webp', style: 'display:none' });
+  logoInput.addEventListener('change', () => reportReadLogo(logoInput.files[0]));
+
+  // A small cover preview, so colours and fonts can be judged before creating the file.
+  const onDark = (hexv) => { const m = /^#?([0-9a-f]{6})$/i.exec(hexv || ''); if (!m) return '#fff'; const n = parseInt(m[1], 16); const l = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; return l > 0.6 ? '#1F2937' : '#FFFFFF'; };
+  const preview = h('div', { style: `border:1px solid var(--line-strong);border-radius:8px;overflow:hidden;background:#fff;margin-top:6px;font-family:'${b.bodyFont}',sans-serif` },
+    h('div', { style: 'padding:10px 12px;min-height:30px;display:flex;align-items:center' },
+      b.logo?.dataUrl ? h('img', { src: b.logo.dataUrl, alt: 'Logo', style: 'max-height:30px;max-width:150px' }) : h('strong', { text: b.company || 'Your company', style: `color:${b.primary};font-family:'${b.headFont}',sans-serif` })),
+    h('div', { style: `background:${b.primary};color:${onDark(b.primary)};padding:16px 14px 12px` },
+      h('div', { text: (r.options.kicker || 'Business review').toUpperCase(), style: 'font-size:9px;letter-spacing:.12em;font-weight:700;opacity:.75' }),
+      h('div', { text: r.deliverable?.name || 'Quarterly Business Review', style: `font-family:'${b.headFont}',sans-serif;font-weight:700;font-size:18px;line-height:1.15;margin-top:6px` }),
+      h('div', { text: r.clientName || 'Client name', style: 'font-size:12px;opacity:.9;margin-top:2px' })),
+    h('div', { style: `height:5px;background:${b.accent}` }),
+    h('div', { style: 'padding:8px 12px;display:flex;gap:8px' },
+      ...['Total assets', 'Supported users', 'Open initiatives'].map((t, i) => h('div', { style: `flex:1;background:#F4F6F8;border-left:3px solid ${i === 1 ? b.accent : b.primary};padding:5px 7px` },
+        h('div', { text: ['180', '35', '14'][i], style: `font-weight:700;font-size:13px;color:${b.primary};font-family:'${b.headFont}',sans-serif` }),
+        h('div', { text: t.toUpperCase(), style: 'font-size:7px;color:#6B7280;font-weight:700;letter-spacing:.05em' })))));
+
+  // Client and deliverable pickers
+  const q = r.search.trim().toLowerCase();
+  const clients = (r.clients || []).filter((c) => !q || c.name.toLowerCase().includes(q));
+  const search = h('input', { class: 'input', type: 'search', value: r.search, placeholder: 'Search clients…', 'aria-label': 'Search clients' });
+  search.addEventListener('input', () => { r.search = search.value; clearTimeout(search._t); search._t = setTimeout(() => { rerenderReport(); const el = document.querySelector('input[aria-label="Search clients"]'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 200); });
+  const clientSel = h('select', { class: 'input', 'aria-label': 'Client' });
+  clientSel.appendChild(h('option', { value: '', text: r.clientsLoading ? 'Loading clients…' : (clients.length + ' client' + (clients.length === 1 ? '' : 's') + (q ? ' match' : '') + ' · select one…') }));
+  for (const c of clients.slice(0, 500)) clientSel.appendChild(h('option', { value: c.id, text: c.name }));
+  if (r.clientId && !clients.some((c) => c.id === r.clientId)) clientSel.appendChild(h('option', { value: r.clientId, text: r.clientName }));
+  clientSel.value = r.clientId;
+  clientSel.addEventListener('change', () => reportPickClient(clientSel.value));
+
+  const delivSel = h('select', { class: 'input', 'aria-label': 'Deliverable', disabled: !r.clientId || r.delivLoading });
+  delivSel.appendChild(h('option', { value: '', text: r.delivLoading ? 'Loading deliverables…' : !r.clientId ? 'Choose a client first' : (r.deliverables || []).length ? 'Select a deliverable…' : 'This client has no deliverables' }));
+  for (const d of r.deliverables || []) delivSel.appendChild(h('option', { value: d.id, text: d.name + ' · ' + (d.status || '') + (d.updated_at ? ' · ' + new Date(d.updated_at).toLocaleDateString() : '') }));
+  delivSel.value = r.deliverableId;
+  delivSel.addEventListener('change', () => reportPickDeliverable(delivSel.value));
+
+  const secs = (r.deliverable?.sections || []).slice().sort((a, b2) => (a.display_order ?? 0) - (b2.display_order ?? 0));
+  const stale = secs.flatMap((s) => s.components || []).filter((c) => c.snapshot_status && c.snapshot_status !== 'Succeeded');
+  const lastSnap = secs.flatMap((s) => s.components || []).map((c) => c.last_snapshot_at).filter(Boolean).sort().pop();
+
+  const opt = (label, key, help) => {
+    const box = h('input', { type: 'checkbox' });
+    box.checked = !!r.options[key];
+    box.addEventListener('change', () => { r.options[key] = box.checked; });
+    return h('label', { class: 'toggle-chip', title: help || '' }, box, label);
+  };
+  const pageSel = h('select', { class: 'input', 'aria-label': 'Page size' });
+  pageSel.appendChild(h('option', { value: 'letter', text: 'US Letter' }));
+  pageSel.appendChild(h('option', { value: 'a4', text: 'A4' }));
+  pageSel.value = r.options.page;
+  pageSel.addEventListener('change', () => { r.options.page = pageSel.value; });
+  const optText = (label, key, placeholder) => {
+    const input = h('input', { class: 'input', type: 'text', value: r.options[key], placeholder, 'aria-label': label });
+    input.addEventListener('input', () => { r.options[key] = input.value; });
+    return h('div', { class: 'field' }, h('label', { class: 'field-label', text: label }), input);
+  };
+
+  setActionBar({
+    info: r.deliverable ? r.sections.size + ' of ' + secs.length + ' sections' : 'Choose a deliverable',
+    sub: r.deliverable ? reportFileName(r) : '',
+    actions: [{ label: r.busy ? 'Creating…' : 'Create Word report', kind: 'primary', disabled: r.busy || !r.deliverable || !r.sections.size, onClick: reportGenerate }],
+  });
+
+  return h('div', {},
+    h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Brand kit' }),
+      h('p', { class: 'muted small', text: 'Saved on this computer and used for every report. The logo appears on the cover and in the page header.' }),
+      h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Logo' }),
+        h('div', { class: 'btn-row', style: 'margin-top:0' },
+          h('button', { class: 'btn btn-secondary', type: 'button', onclick: () => logoInput.click() }, b.logo ? 'Replace logo' : 'Upload logo'),
+          b.logo ? h('button', { class: 'link-btn', type: 'button', onclick: () => { b.logo = null; reportSaveBrand(); rerenderReport(); } }, 'Remove') : ''),
+        h('span', { class: 'field-help', text: b.logo ? (b.logo.name || 'Logo') + ' · ' + b.logo.width + '×' + b.logo.height + ' px' : 'PNG, JPG or SVG. A wide logo on a transparent background prints best.' }), logoInput),
+      text('Company name', 'company', 'Northwind IT Partners', 'Shown on the cover as “Prepared by” and in the footer.'),
+      h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 10px' }, color('Primary colour', 'primary'), color('Accent colour', 'accent'), font('Heading font', 'headFont'), font('Body font', 'bodyFont')),
+      h('span', { class: 'field-help', text: 'Pick fonts installed wherever the report is opened and printed. Georgia headings with Calibri text give the magazine look and are safe everywhere.' }),
+      preview,
+      h('details', { class: 'q-weights', style: 'margin-top:10px' }, h('summary', {}, 'Header, footer and closing'),
+        text('Header text', 'headerText', 'Client · report name', 'Right side of every page header. Leave blank for the client and report name.'),
+        text('Footer text', 'footerText', 'Company · date', 'Left side of every page footer; page numbers sit on the right.'),
+        text('Confidentiality line', 'confidentiality', 'Confidential: prepared for the named client only.'),
+        text('Closing note', 'closing', 'Questions about anything in this report? We are here to help.', 'A short “Next steps” paragraph at the end. Leave blank for the standard one.'),
+        text('Prepared by (if not the company name)', 'preparedBy', 'e.g. Jane Smith, vCIO'))),
+
+    h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Choose a deliverable' }),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Client' }), search, h('div', { style: 'margin-top:6px' }, clientSel)),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Deliverable' }), delivSel),
+      r.delivBusy ? h('p', { class: 'muted small', text: 'Reading the deliverable…' }) : '',
+      r.deliverable ? h('div', {},
+        h('p', { class: 'muted small', text: (r.deliverable.status || '') + ' · ' + secs.length + ' sections · ' + secs.reduce((n, s) => n + (s.components || []).length, 0) + ' components' + (lastSnap ? ' · data from ' + new Date(lastSnap).toLocaleString() : '') }),
+        stale.length ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: stale.length + ' component(s) did not refresh last time (' + stale.slice(0, 4).map((c) => c.component_name).join(', ') + (stale.length > 4 ? '…' : '') + '). Refresh the deliverable in ScalePad CS for current figures; they are noted in the report.' })) : '',
+        h('div', { class: 'field' }, h('span', { class: 'field-label', text: 'Sections to include' }),
+          h('div', { class: 'btn-row', style: 'margin:0 0 6px' },
+            h('button', { class: 'link-btn', type: 'button', onclick: () => { r.sections = new Set(secs.map((s) => s.id)); rerenderReport(); } }, 'All'),
+            h('button', { class: 'link-btn', type: 'button', onclick: () => { r.sections = new Set(); rerenderReport(); } }, 'None')),
+          h('div', { class: 'type-grid' }, ...secs.map((s) => {
+            const box = h('input', { type: 'checkbox' });
+            box.checked = r.sections.has(s.id);
+            box.addEventListener('change', () => { box.checked ? r.sections.add(s.id) : r.sections.delete(s.id); rerenderReport(); });
+            return h('label', { class: 'toggle-chip' }, box, s.name);
+          })))) : ''),
+
+    r.deliverable ? h('section', { class: 'card' },
+      h('h2', { class: 'card-title', text: 'Report options' }),
+      h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 10px' },
+        h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Page size' }), pageSel),
+        optText('Date on the cover', 'date', new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }))),
+      optText('Cover label', 'kicker', 'Business review'),
+      h('div', { class: 'type-grid' },
+        opt('At a glance page', 'execSummary', 'A one-page scorecard of every chapter, with the decisions needed'),
+        opt('Appendix with full detail', 'appendix', 'The full tables and charts after the chapters, for a technical reader')),
+      h('p', { class: 'muted small', style: 'margin-top:8px', text: 'Each section becomes a one or two page chapter in plain language: the key numbers, what they mean, and only the top items. Charts are native Word charts you can restyle in Word.' })) : '',
+
+    r.deliverable ? reportMeetingCard(r) : '',
+
+    r.done ? h('div', { class: 'callout callout-info', style: 'display:block' }, icon('check'),
+      h('div', {}, h('strong', { text: 'Downloaded ' + r.done.name }),
+        h('p', { class: 'muted small', text: r.done.sections + ' section(s) · ' + Math.round(r.done.size / 1024) + ' KB. Open it in Word, review, then print or save as PDF for the client.' }),
+        r.done.warnings.length ? h('p', { class: 'muted small', text: 'Notes: ' + r.done.warnings.join(' · ') }) : '')) : '',
+    r.error ? h('div', { class: 'callout callout-warn' }, icon('alert'), h('div', { text: r.error })) : '');
 }
 
 // ----- Template response types -----

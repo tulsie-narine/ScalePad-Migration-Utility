@@ -147,7 +147,7 @@ window.SCALEPAD_PRODUCTS = [
 window.CATALOG_TASKS = [
   { id: 'migrate', name: 'Migrate from', start: 'Migrate from another platform', startSub: 'Bring data from MyITProcess, Vanta, Drata, Propel, Strategy Overview and other supported sources', icon: 'database' },
   { id: 'tenant', name: 'Move between tenants', start: 'Move between tenants', startSub: 'Copy data between ScalePad CS or ControlMap tenants', icon: 'swap' },
-  { id: 'client-tools', name: 'Client tools', start: 'Manage client tools', startSub: 'Open client clean up, template response types, workstream sync or Send to Account Manager', icon: 'wrench' },
+  { id: 'client-tools', name: 'Client tools', start: 'Manage client tools', startSub: 'Open client clean up, template response types, workstream sync, Send to Account Manager or Executive Report Studio', icon: 'wrench' },
 ];
 
 window.SCALEPAD_UTILITIES = [
@@ -187,6 +187,15 @@ window.SCALEPAD_UTILITIES = [
     name: 'Send to Account Manager',
     description: 'Set up a PSA ticket button that turns a ticket into a ScalePad CS task for the client’s account team.',
     icon: 'external',
+    status: 'ready',
+  },
+  {
+    id: 'report-studio',
+    task: 'client-tools',
+    product: 'scalepad-cs',
+    name: 'Executive Report Studio',
+    description: 'Turn a client’s deliverable into a short, branded Word business review a non-technical reader can follow: agenda, recap, decisions and one-page chapters.',
+    icon: 'doc',
     status: 'ready',
   },
   {

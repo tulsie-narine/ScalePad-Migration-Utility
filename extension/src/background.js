@@ -1,4 +1,4 @@
-importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js', 'lci.js', 'lci-migrate-bg.js');
+importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js', 'cw-setup.js', 'lci.js', 'lci-migrate-bg.js');
 
 const API_BASE = 'https://api.scalepad.com';
 const DIAGNOSTIC_ENDPOINT = 'https://scalepad-migration-support.tulsie.workers.dev/api/v1/diagnostic-reports';
@@ -3423,6 +3423,44 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await lcimCreateInitiativeTemplate(message.template) });
         case 'LCIM_LEDGER':
           return sendResponse({ ok: true, data: await lcimLedger() });
+        case 'REPORT_DELIVERABLES': {
+          const c = encodeURIComponent('eq:' + message.payload.clientId);
+          const list = await listAllPages('/cs/v1/deliverables?filter%5Bclient.id%5D=' + c + '&filter%5Bis_test%5D=in%3Atrue%2Cfalse');
+          const rows = list.map((d) => ({ id: d.id, name: d.name, status: d.status, kind: d.kind, updated_at: d.updated_at }))
+            .sort((a, z) => String(z.updated_at || '').localeCompare(String(a.updated_at || '')));
+          return sendResponse({ ok: true, data: rows });
+        }
+        case 'REPORT_DELIVERABLE': {
+          const res = await lmxFetch('/cs/v1/deliverables/' + encodeURIComponent(message.payload.id));
+          return sendResponse({ ok: true, data: res?.deliverable || res });
+        }
+        case 'REPORT_MEETINGS': {
+          const c = encodeURIComponent('eq:' + message.payload.clientId);
+          const list = await listAllPages('/cs/v1/meetings?filter%5Bclient.id%5D=' + c);
+          const rows = list.map((m) => ({ id: m.id, title: m.title || 'Meeting', starts_at: m.starts_at || null, is_complete: !!m.is_complete }))
+            .sort((a, z) => String(z.starts_at || '').localeCompare(String(a.starts_at || '')));
+          return sendResponse({ ok: true, data: rows });
+        }
+        case 'REPORT_MEETING_DETAIL': {
+          // Read only: the meeting, its note and its tasks, for the report's agenda and recap pages.
+          const id = encodeURIComponent(message.payload.id);
+          const res = await lmxFetch('/cs/v1/meetings/' + id);
+          const m = res?.meeting || res || {};
+          const [notes, links] = await Promise.all([
+            lmxFetch('/cs/v1/meetings/' + id + '/notes').catch(() => null),
+            lmxFetch('/cs/v1/meetings/' + id + '/tasks').catch(() => null),
+          ]);
+          const taskIds = (links?.action_item_ids || []).slice(0, 12);
+          const tasks = (await Promise.all(taskIds.map((t) => lmxFetch('/app/v1/tasks/' + encodeURIComponent(t)).catch(() => null))))
+            .map((t) => t?.task || t?.data || t).filter((t) => t && t.title)
+            .map((t) => ({ title: t.title, done: !!(t.is_completed ?? t.completed_at), due_at: t.due_at || null, who: (t.assigned_users || [])[0]?.label || (t.assigned_users || [])[0]?.name || '' }));
+          const people = [...(m.contact_attendees || []).map((a) => a?.label || a?.name || [a?.first_name, a?.last_name].filter(Boolean).join(' ')), ...(m.external_attendees || []).map((a) => (typeof a === 'string' ? a : a?.name || a?.email))].filter(Boolean);
+          return sendResponse({ ok: true, data: {
+            id: m.id, title: m.title || 'Meeting', starts_at: m.starts_at || null, ends_at: m.ends_at || null, is_complete: !!m.is_complete,
+            agenda: m.agenda || '', agenda_json: m.agenda_json || null, attendees: people,
+            notes: (notes?.data || []).map((n) => ({ title: n.title || '', description_json: n.description_json || null })), tasks,
+          } });
+        }
         case 'LIST_LMX_CLIENTS':
           return sendResponse({ ok: true, data: await allLmxClients() });
         case 'RECENT_EVALUATORS':
@@ -3483,6 +3521,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await self.AtSetup.atHealth() });
         case 'AT_SETUP_UNINSTALL':
           return sendResponse({ ok: true, data: await self.AtSetup.atUninstall() });
+        case 'CW_SETUP_STATUS':
+          return sendResponse({ ok: true, data: await self.CwSetup.cwStatus() });
+        case 'CW_SETUP_CONNECT':
+          return sendResponse({ ok: true, data: await self.CwSetup.cwConnect(message.payload || {}) });
+        case 'CW_SETUP_DISCONNECT':
+          return sendResponse({ ok: true, data: await self.CwSetup.cwDisconnect() });
+        case 'CW_SETUP_SCAN':
+          return sendResponse({ ok: true, data: await self.CwSetup.cwScan() });
+        case 'CW_SETUP_RUN':
+          return sendResponse({ ok: true, data: await self.CwSetup.cwSetup(message.payload || {}) });
+        case 'CW_SETUP_HEALTH':
+          return sendResponse({ ok: true, data: await self.CwSetup.cwHealth() });
+        case 'CW_SETUP_UNINSTALL':
+          return sendResponse({ ok: true, data: await self.CwSetup.cwUninstall() });
         case 'HALO_SETUP_STATUS':
           return sendResponse({ ok: true, data: await self.HaloSetup.haloStatus() });
         case 'HALO_SETUP_CONNECT':

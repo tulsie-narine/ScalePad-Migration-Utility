@@ -178,7 +178,8 @@ async function handleSetup(env, url) {
   const target = `${url.origin}/callback/${encodeURIComponent(env.CALLBACK_TOKEN)}`;
   const out = {};
 
-  const existing = await cw.get(`system/callbacks?pageSize=1000`);
+  // Filter on the server: a busy ConnectWise can hold well over a page of callbacks.
+  const existing = await cw.get(`system/callbacks?pageSize=100&conditions=${encodeURIComponent(`url="${target}"`)}`);
   const mine = (existing || []).find(c => c.url === target);
   if (mine) {
     out.callbackId = mine.id;

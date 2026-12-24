@@ -70,7 +70,8 @@ The Migration Utility is a workspace in Chrome's side panel. Sign in to the tool
 | --- | --- | --- |
 | **Client clean up** | ScalePad CS | Removes client data by record type, or your own templates and tags, with a preview first. |
 | **Template response types** | ScalePad CS | Adds a response type to an assessment template without losing its content or history. |
-| **Send to Account Manager** | ScalePad CS | Sets up a PSA ticket button (Halo or Autotask) that turns a ticket into a task for the client's account team. |
+| **Executive Report Studio** | ScalePad CS | Turns a client's deliverable into a short, branded Word business review for non-technical readers: agenda, last meeting's recap, a scorecard, decisions, one-to-two page chapters and next steps. |
+| **Send to Account Manager** | ScalePad CS | Sets up a PSA ticket button (Halo, Autotask or ConnectWise) that turns a ticket into a task for the client's account team. |
 | **Workstream sync** | ControlMap | Turns ControlMap risks and action items into initiatives on the client's ScalePad CS roadmap. |
 
 Every tool has an in-app guide at the top of its page and a **Help** button that opens all of its guides: setup steps, what to expect, warnings and fixes.
@@ -413,7 +414,7 @@ Removes data you no longer want. Handy after a test migration.
 
 ### Send to Account Manager (PSA ticket → ScalePad CS task)
 
-Sets up a button in your PSA. A technician clicks **Send to Account Manager** on a ticket, writes a note and picks a role, and the ticket becomes a ScalePad CS task on the **matching client**, assigned to the person in that role on the client's account team. The client is matched by name every time (the ticket's PSA client → the ScalePad CS client with the same name): Halo needs the exact name; Autotask tries the exact name, then ignores capitals. Each task lands on its own client; nothing is tied to one fixed client.
+Sets up a button in your PSA. A technician clicks **Send to Account Manager** on a ticket, writes a note and picks a role, and the ticket becomes a ScalePad CS task on the **matching client**, assigned to the person in that role on the client's account team. The client is matched by name every time (the ticket's PSA client → the ScalePad CS client with the same name): Halo needs the exact name; Autotask and ConnectWise try the exact name, then ignore capitals. Each task lands on its own client; nothing is tied to one fixed client.
 
 **Halo PSA** (available). Everything runs inside Halo.
 
@@ -434,7 +435,19 @@ Sets up a button in your PSA. A technician clicks **Send to Account Manager** on
 6. In Autotask, show the three fields on each ticket category that should have them. Then set **Send to ScalePad CS** to **Send** on a ticket and save: the Worker creates the task, clears the field and adds an internal note to the ticket saying which task it made.
 7. **Uninstall** (in the browser that ran setup) deletes the webhook and the Worker and switches off the fields the utility created. A ticket sent with no role picked goes to the Account Manager.
 
-The ScalePad API key in Settings must belong to the ScalePad account that holds these clients. **ConnectWise PSA** is coming next.
+**ConnectWise PSA** (available). ConnectWise callbacks can't call ScalePad themselves, so, as for Autotask, the utility deploys a small Cloudflare Worker that receives the ticket callback and creates the task.
+
+1. In ConnectWise, create an **API member** (System › Members › API Members, for example Member ID **ScalePadCSTask**) on a security role that can read and edit Service Tickets, read Companies, and add and edit API Callbacks. Open its **API Keys** tab and create a key; copy the public and private keys (the private key is shown once).
+2. Register at **developer.connectwise.com** and create a **Private** integration for Manage to get a **Client ID**. Every ConnectWise API call needs one.
+3. In Cloudflare, create an API token from the **Edit Cloudflare Workers** template, and note your account ID.
+4. In the utility, pick **ConnectWise PSA**, enter your ConnectWise site (for example na.myconnectwise.net), company ID, public and private keys, Client ID, the Cloudflare account ID and token, and a Worker name, then **Connect** (kept for this browser session only).
+5. Check **Readiness**: how many ConnectWise companies match a ScalePad CS client by name, which ticket fields already exist, the roles for the dropdown, and whether the Worker already exists.
+6. In ConnectWise, create the three ticket custom fields by hand (ConnectWise's API can't add fields to the Service Ticket screen): System › Setup Tables › Custom Fields › Ticket, including every location, department and board that should use them. **Assign ScalePad CS task to** is a Text drop-down of your ScalePad CS roles, **Note for Account Manager** a Text Area, **Send to ScalePad CS** a Checkbox.
+7. **Preview**, then **Set up**. The utility checks the three fields are on your tickets, deploys the Worker with its settings, checks it can reach ConnectWise and ScalePad, and registers the ticket callback.
+8. Tick **Send to ScalePad CS** on a ticket and save: the Worker creates the task, unticks the box, clears the note and adds an internal note to the ticket saying which task it made.
+9. **Uninstall** (in the browser that ran setup) deletes the Worker and the callback (or switches the callback off when the API member may not delete callbacks); the fields stay. A ticket sent with no role picked goes to the Account Manager.
+
+The ScalePad API key in Settings must belong to the ScalePad account that holds these clients.
 
 ### Template response types
 
@@ -450,6 +463,25 @@ The template is read from ScalePad CS and written back with its own content: eve
 > **Responses are a fixed set, not free text.** ScalePad defines the available responses per label type, and a template can only use responses from its own type. The **Multi Response** set is Satisfactory, Needs Attention, At Risk, Acceptable Risk, Unknown and Not Applicable; **Yes/No/Partial** and **Yes/No** templates have their own. The picker shows the set your template allows and marks the ones it already uses as **in use**; adding one of those again, with a different description, creates a second option on those questions. You can word the response however you like in the description — the label itself is ScalePad's.
 
 Run it again any time: questions that already have the same response and description are left alone.
+
+### Executive Report Studio
+
+Turns a ScalePad CS deliverable into a short, branded Word (.docx) report for a business review, written for a non-technical reader such as an owner or office manager. It only reads ScalePad CS; the file is built inside the panel and downloaded.
+
+1. **Brand kit** (saved on this computer): logo (PNG, JPG or SVG), company name, primary and accent colours, heading and body fonts (Georgia headings with Calibri text by default), plus optional header, footer, confidentiality and closing text.
+2. **Choose a deliverable:** search for the client, pick a deliverable, and untick any sections to leave out. Parts that did not refresh last time are flagged.
+3. **Report options:** US Letter or A4, cover label and date, the At a glance page, and an optional appendix with the full detail.
+4. **Meeting:** this meeting (defaults to the next one) and the previous meeting (the last completed one). The agenda and attendees come from this meeting; the recap (its note) and "actions from last time" (its tasks) from the previous one.
+5. **Create Word report**, then edit the wording in Word. The meeting pages are part of the template: decisions are suggested from the deliverable, and anything without data (next steps, the next meeting date, a missing recap or agenda) is a grey placeholder or the standard agenda.
+
+What the report contains:
+
+- A full-bleed cover in the brand colours, then the meeting's agenda with "since we last met" and the actions from last time.
+- **At a glance:** a scorecard with one card per chapter (headline figure, one plain sentence, Good / Watch / Act) and up to five **decisions we need from you** (at most three of one kind).
+- One chapter per section, each one or two pages: a numbered opener with a standfirst, a band of key numbers, one feature (goal cards, a roadmap timeline by quarter, a chart, progress bars, quotes or working / needs-attention lists), a "What this means for you" box, and only the top items in a short table. Sections with many tools (security, documentation) become a checklist with one plain line and a status per area.
+- **Next steps** with owners and dates, the next meeting and a closing note; then, if chosen, an appendix with the full tables and **native Word charts** (Chart Design › Edit Data).
+
+Code: `extension/src/report-docx.js` (a dependency-free .docx writer: styles, header and footer, tables, images, charts, page-anchored colour panels), `extension/src/report-editorial.js` (the plain-language chapters, scorecard and meeting pages) and `extension/src/report-build.js` (the detailed layouts used by the appendix).
 
 ### ControlMap tenant migration
 

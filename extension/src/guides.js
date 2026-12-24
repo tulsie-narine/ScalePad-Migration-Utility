@@ -16,9 +16,9 @@ const GUIDES = {
     where: 'Overview',
     intro: 'A technician sends a PSA ticket to the client’s account team. The ticket becomes a ScalePad CS task on the matching client, assigned to the person in the chosen role.',
     expect: [
-      'The client is matched by name on every ticket: the PSA client or company → the ScalePad CS client with the same name. Halo needs the exact name; Autotask tries the exact name, then ignores capitals. Each task lands on its own client.',
-      'The task carries the technician’s note, the ticket number and client, and a link back to the ticket. In Autotask the title is the note’s first line; in Halo it’s the whole note.',
-      'In Autotask, a ticket sent with no role picked goes to the Account Manager.',
+      'The client is matched by name on every ticket: the PSA client or company → the ScalePad CS client with the same name. Halo needs the exact name; Autotask and ConnectWise try the exact name, then ignore capitals. Each task lands on its own client.',
+      'The task carries the technician’s note, the ticket number and client, and a link back to the ticket. In Autotask and ConnectWise the title is the note’s first line; in Halo it’s the whole note.',
+      'In Autotask and ConnectWise, a ticket sent with no role picked goes to the Account Manager.',
       'If nobody holds the chosen role on that client’s account team, the task is still created, unassigned.',
       'The ScalePad API key in Settings is the one the PSA uses, so it must belong to the ScalePad account that holds these clients.',
     ],
@@ -86,6 +86,50 @@ const GUIDES = {
       ['Nothing happens after saving', 'Run Health check. Then confirm the API user’s security level allows webhooks and that the field on the ticket says exactly “Send”.'],
       ['The note says no ScalePad CS client is named …', 'The Autotask company name differs from the ScalePad CS client name. Rename one side, then send again.'],
       ['Two tasks for one send', 'Another webhook (an older setup) also listens to the Send field. Deactivate one of them in Admin › Extensions & Integrations › Webhooks.'],
+      ['The task is unassigned', 'Nobody holds that role on the client’s account team in ScalePad CS.'],
+    ],
+  },
+
+  'cw-before': {
+    title: 'Before you start',
+    where: 'In ConnectWise and Cloudflare',
+    minutes: 10,
+    intro: 'ConnectWise can’t call ScalePad itself, so a small Cloudflare Worker relays each ticket. You need a ConnectWise API member with its keys, a developer Client ID, and a Cloudflare token to deploy the Worker.',
+    steps: [
+      { t: 'Create the API member', path: ['System', 'Members', 'API Members', '+'], body: 'Its security role must read and edit Service Tickets, read Companies, add and edit System › API Callbacks, and read Setup Tables custom fields.', values: [['Member ID', 'ScalePadCSTask', 'copy'], ['Member Name', 'ScalePad CS Task Worker']], tip: 'The member name appears on the notes the Worker writes back to tickets.' },
+      { t: 'Create its API key', path: ['API member', 'API Keys', '+'], body: 'Give it a description such as ScalePad CS Worker and save. Copy the public and private keys.', warn: 'ConnectWise shows the private key only once. If you lose it, delete the key and create a new one.' },
+      { t: 'Get a Client ID', path: ['developer.connectwise.com', 'ClientID', 'Create New Integration'], body: 'Register (free; ConnectWise approves new accounts, which can take a day or two), then create a Private integration for the Manage product and copy the GUID.', values: [['Integration Name', 'ScalePad CS Task Worker'], ['Integration Type', 'Private']], warn: 'Use your own Client ID, never one that belongs to another company or product.' },
+      { t: 'Create a Cloudflare API token', path: ['Cloudflare', 'My Profile', 'API Tokens', 'Create Token'], body: 'Use the template and scope it to your account. Copy the token (shown once) and your Account ID (in the dashboard address, after dash.cloudflare.com/).', values: [['Template', 'Edit Cloudflare Workers'], ['Account Resources', 'Include › your account']], tip: 'The token is only used while you set up, check or uninstall. The Worker keeps its own settings, so a short expiry is fine.' },
+    ],
+    warn: ['Everything you enter is kept in memory for this browser session only and never saved to disk.', 'Company names must match: the Worker pairs each ticket’s ConnectWise company with the ScalePad CS client of the same name.'],
+  },
+
+  'cw-fields': {
+    title: 'Create the three ticket fields',
+    where: 'In ConnectWise',
+    minutes: 4,
+    intro: 'ConnectWise’s API can’t add fields to the Service Ticket screen, so create these by hand. The utility finds them on your tickets once they exist.',
+    steps: [
+      { t: 'Open the ticket custom fields', path: ['System', 'Setup Tables', 'Custom Fields', 'Ticket (Service Ticket screen)', '+'], body: 'Include every location, department and board that should use the button.' },
+      { t: 'Assign ScalePad CS task to', values: [['Field Type', 'Text'], ['Method of Entry', 'List (Drop-down)'], ['Values', 'Your ScalePad CS account-team roles']], tip: 'ConnectWise cuts captions at 25 characters, so it saves as “Assign ScalePad CS task t”. That’s fine.' },
+      { t: 'Note for Account Manager', values: [['Field Type', 'Text Area'], ['Method of Entry', 'Entry Field']] },
+      { t: 'Send to ScalePad CS', values: [['Field Type', 'Checkbox'], ['Method of Entry', 'Entry Field']] },
+    ],
+  },
+
+  'cw-finish': {
+    title: 'Test in ConnectWise',
+    where: 'In ConnectWise and ScalePad CS',
+    minutes: 4,
+    steps: [
+      { t: 'Send a test ticket', body: 'Open a ticket for a company that exists in both systems. Pick a role, write a note, tick Send to ScalePad CS, and save.' },
+      { t: 'Watch the ticket', body: 'Within about a minute an Internal note “Sent to ScalePad CS” names the task, and the box and note are cleared.' },
+      { t: 'Check the task in ScalePad CS', body: 'Open the client’s Tasks. Run Health check here if nothing happened.' },
+    ],
+    trouble: [
+      ['Nothing happens after saving', 'Run Health check. Then check System › Callbacks has the ScalePad CS callback and that the API member’s role can read tickets.'],
+      ['The note says no ScalePad CS client is named …', 'The ConnectWise company name differs from the ScalePad CS client name. Rename one side, then send again.'],
+      ['The ticket can’t be saved', 'The company’s status may have Disallow Saving ticked. Change the status, or untick it under Setup Tables › Company Status.'],
       ['The task is unassigned', 'Nobody holds that role on the client’s account team in ScalePad CS.'],
     ],
   },
@@ -460,6 +504,43 @@ const GUIDES = {
       "Re-sync overwrites the initiative’s name, summary, status, priority and quarter. Budget lines you add are kept."
     ]
   },
+  'report-how': {
+    title: "Create a business review report from a deliverable",
+    where: "In this panel",
+    minutes: 5,
+    intro: "Turns a ScalePad CS deliverable into a short Word report written for a non-technical reader, such as an owner or office manager. It opens with the meeting agenda, a recap of the last meeting, a one-page scorecard and the decisions you need; then each section becomes a one or two page chapter with the key numbers, what they mean, and only the top items. It only reads ScalePad CS.",
+    steps: [
+      {
+        t: "Set up the brand kit once",
+        body: "Upload your logo, enter your company name, and pick a primary colour, an accent colour and fonts (Georgia headings with Calibri text give a magazine look). The preview shows the cover colours. Header, footer, confidentiality and closing text are under Header, footer and closing. The kit is saved on this computer."
+      },
+      {
+        t: "Pick the client and deliverable",
+        body: "Search for the client, choose one of their deliverables, then untick any sections you want to leave out. If some parts did not refresh last time, refresh the deliverable in ScalePad CS first."
+      },
+      {
+        t: "Check the meetings",
+        body: "Under Meeting, This meeting defaults to the client's next meeting and Previous meeting to the last completed one; change either if needed. The report takes the agenda and attendees from this meeting, and the recap (its note) and actions from last time (its tasks) from the previous one."
+      },
+      {
+        t: "Create the report",
+        body: "Pick US Letter or A4, the cover label and date, and whether to include the At a glance page and an appendix with the full detail. Click Create Word report; the .docx downloads."
+      },
+      {
+        t: "Finish in Word",
+        body: "The meeting pages are part of the template. Decisions are suggested from the deliverable (projects awaiting approval, renewals that do not renew on their own, devices due for replacement, urgent fixes). Anything ScalePad CS has no data for, such as next steps or the next meeting date, is a grey placeholder. Edit the wording, then print or save as PDF for the client."
+      }
+    ],
+    expect: [
+      "Figures come from the deliverable's last snapshot in ScalePad CS, the same numbers its pages show.",
+      "Each chapter fits on one or two pages; tools that measure the same thing (security, survey tools) share one chapter with a status per area.",
+      "Charts are real Word charts: click one to restyle it, or use Chart Design › Edit Data."
+    ],
+    warn: [
+      "Use fonts that are installed wherever the report will be opened; Word substitutes missing fonts.",
+      "Read the suggested decisions and recap before sharing: they come from your data, so check the wording suits the client."
+    ]
+  },
 };
 
 // Which guides the Help drawer shows for each tool (utility id, migration source id, or 'settings').
@@ -474,7 +555,8 @@ const GUIDE_TOPICS = {
   'tenant-migration': { title: 'ScalePad CS tenant migration', groups: [['Steps', ['tenant-start']], ['Reference', ['backup']]] },
   'client-cleanup': { title: 'Client clean up', groups: [['Steps', ['cleanup-how']]] },
   'template-responses': { title: 'Template response types', groups: [['Steps', ['responses-how']]] },
-  'psa-send-to-am': { title: 'Send to Account Manager', groups: [['Overview', ['sam-how']], ['Halo PSA', ['halo-connect', 'halo-test']], ['Autotask PSA', ['at-before', 'at-finish']]] },
+  'report-studio': { title: 'Executive Report Studio', groups: [['Steps', ['report-how']]] },
+  'psa-send-to-am': { title: 'Send to Account Manager', groups: [['Overview', ['sam-how']], ['Halo PSA', ['halo-connect', 'halo-test']], ['Autotask PSA', ['at-before', 'at-finish']], ['ConnectWise PSA', ['cw-before', 'cw-fields', 'cw-finish']]] },
   'controlmap-tenant': { title: 'ControlMap tenant migration', groups: [['Steps', ['cm-tenant-start']]] },
   'controlmap-sync': { title: 'Workstream sync', groups: [['Steps', ['cm-sync-how']]] },
 };
