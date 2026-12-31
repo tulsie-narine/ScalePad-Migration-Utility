@@ -2,7 +2,8 @@
 (function () {
   const root = globalThis;
   const MAX_EVENTS = 240;
-  const MAX_PENDING_BYTES = 300000;
+  const MAX_ARRAY = 3000;
+  const MAX_PENDING_BYTES = 900000;
   const SESSION_KEY = 'diagnosticSession';
   const PENDING_KEY = 'pendingDiagnosticReport';
   const SECRET_KEY = /(api[_-]?key|access[_-]?token|authorization|cookie|password|secret|credential|private[_-]?key|client[_-]?secret)/i;
@@ -37,7 +38,7 @@
       if (!includeNames && /(^|[._])(email|userEmail|userName|clientName|recordName|tenantId|clientId|recordId|customerName)$/i.test(String(key || ''))) return '[REDACTED]';
       return redactText(value, includeNames).slice(0, 12000);
     }
-    if (Array.isArray(value)) return value.slice(-MAX_EVENTS).map((item) => sanitize(item, '', includeNames));
+    if (Array.isArray(value)) return value.slice(-MAX_ARRAY).map((item) => sanitize(item, '', includeNames));
     if (value && typeof value === 'object') {
       const output = {};
       for (const [childKey, childValue] of Object.entries(value).slice(0, 180)) output[childKey] = sanitize(childValue, childKey, includeNames);

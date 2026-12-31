@@ -12,7 +12,8 @@
  *   POST /api/v1/diagnostic-reports
  */
 
-const MAX_REPORT_BYTES = 280000;
+const MAX_REPORT_BYTES = 900000;
+const MAX_ARRAY = 3000;
 const MAX_STRING_LENGTH = 12000;
 const SECRET_KEY = /api[_-]?key|access[_-]?token|authorization|cookie|password|secret|credential|private[_-]?key|client[_-]?secret/i;
 const IDENTIFIER_KEY = /email|user.?name|client.?name|record.?name|tenant.?id|client.?id|record.?id/i;
@@ -55,7 +56,7 @@ function sanitize(value, key, includeNames) {
     if (!includeNames && IDENTIFIER_KEY.test(String(key || ''))) return '[REDACTED]';
     return cleanText(value, includeNames);
   }
-  if (Array.isArray(value)) return value.slice(-240).map((item) => sanitize(item, '', includeNames));
+  if (Array.isArray(value)) return value.slice(-MAX_ARRAY).map((item) => sanitize(item, '', includeNames));
   if (value && typeof value === 'object') {
     const output = {};
     for (const [childKey, childValue] of Object.entries(value).slice(0, 160)) output[childKey] = sanitize(childValue, childKey, includeNames);

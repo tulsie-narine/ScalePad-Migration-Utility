@@ -31,7 +31,7 @@ function reportMigrationProgress(message) {
 
 async function submitDiagnosticReport(report) {
   const body = JSON.stringify(report || {});
-  if (body.length > 300000) throw new Error('The diagnostic report is too large to send. Download it and send it manually.');
+  if (body.length > 880000) throw new Error('The diagnostic report is too large to send. Download it and send it manually.');
   const response = await fetch(DIAGNOSTIC_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2491,7 +2491,31 @@ async function tenantAccountSetup({ types = [], userMap } = {}) {
  * missing, unmatched or unsaved is returned in `problems`. When repairing an earlier copy, one that
  * already has answers is left alone so edits made in the destination are kept.
  */
-async function tenantReplayAnswers(detail, a, newId, repairing) {
+/**
+ * The destination response for a source answer, matched by the response's text, never by its rating
+ * alone: two responses can share a rating ("Needs Attention"), and a template edit can move a response
+ * to another rating (N/A to Satisfactory). Returns null when no response has the same text, so the
+ * question is left unanswered instead of guessing. A response with no text falls back to its rating,
+ * but only when exactly one destination response has that rating and no text either.
+ */
+function tenantPickCriterion(sel, crit) {
+  const text = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/[.\s]+$/, '');
+  const want = text(sel.description || sel.custom_label);
+  if (want) {
+    const hits = crit.filter((x) => text(x.description || x.custom_label) === want);
+    return hits.find((x) => text(x.label_key) === text(sel.label_key)) || hits[0] || null;
+  }
+  const bare = crit.filter((x) => !text(x.description || x.custom_label) && text(x.label_key) === text(sel.label_key));
+  return bare.length === 1 ? bare[0] : null;
+}
+
+function tenantTicketLabel(t) {
+  if (!t) return '';
+  const v = t.ticket_link?.external_id || t.external_id || t.ticket_number || t.number || t.title || t.summary || '';
+  return v ? String(v) : 'a ticket';
+}
+
+async function tenantReplayAnswers(detail, a, newId, repairing, force = false) {
   const norm = (s) => String(s || '').trim().toLowerCase();
   const warnings = [];
   const problems = [];
@@ -2500,15 +2524,18 @@ async function tenantReplayAnswers(detail, a, newId, repairing) {
   const inst = await readDest();
   const destQs = [];
   (inst.category_list || []).forEach((c, ci) => (c.question_list || []).forEach((q, qi) => destQs.push({ c, q, ci, qi })));
-  if (repairing && destQs.some(({ q }) => selOf(q))) return { skipped: true, warnings, problems };
+  if (repairing && !force && destQs.some(({ q }) => selOf(q))) return { skipped: true, warnings, problems };
   const byTitle = new Map(destQs.map(({ c, q }) => [norm(c.title) + '|' + norm(q.title), q]));
   const byPos = new Map(destQs.map(({ q, ci, qi }) => [ci + '|' + qi, q]));
   const evaluations = [];
   const comments = [];
   const lost = [];
+  const unmatched = [];
+  const tickets = [];
   (detail.category_list || []).forEach((c, ci) => (c.question_list || []).forEach((q, qi) => {
     const sel = selOf(q);
     const label = (c.title || 'Category ' + (ci + 1)) + ' / ' + (q.title || 'Question ' + (qi + 1));
+    if (q.linked_ticket) tickets.push(label + ' (ticket ' + tenantTicketLabel(q.linked_ticket) + ')');
     let t = byTitle.get(norm(c.title) + '|' + norm(q.title));
     if (!t) {
       const p = byPos.get(ci + '|' + qi);
@@ -2516,11 +2543,9 @@ async function tenantReplayAnswers(detail, a, newId, repairing) {
     }
     if (!t) { if (sel) lost.push(label); return; }
     if (sel) {
-      const crit = t.criteria_list || [];
-      const tc = crit.find((x) => norm(x.label_key) === norm(sel.label_key) || norm(x.display_label) === norm(sel.display_label))
-        || (crit.length === (q.criteria_list || []).length ? crit[(q.criteria_list || []).indexOf(sel)] : null);
+      const tc = tenantPickCriterion(sel, t.criteria_list || []);
       if (tc) evaluations.push({ question_id: t.assessment_question_id, selected_criteria_id: tc.assessment_criterion_id });
-      else lost.push(label);
+      else unmatched.push({ label, text: String(sel.description || sel.custom_label || sel.display_label || '').replace(/\s+/g, ' ').trim(), had: !!selOf(t) });
     }
     const pub = typeof q.public_comment === 'string' ? q.public_comment : q.public_comment?.comment_plain_text;
     if (pub) comments.push({ id: t.assessment_question_id, kind: 'public', text: pub });
@@ -2539,7 +2564,14 @@ async function tenantReplayAnswers(detail, a, newId, repairing) {
     const missing = evaluations.filter((e) => saved.get(e.question_id) !== e.selected_criteria_id).length;
     if (missing) problems.push(missing + ' of ' + evaluations.length + ' answer(s) were sent but are not saved on the destination assessment');
   }
-  if (lost.length) problems.push(lost.length + ' answer(s) could not be matched to a destination question or response (' + lost.slice(0, 5).join('; ') + (lost.length > 5 ? '; …' : '') + ')');
+  // Re-running can't fix these: the destination template no longer has the question or the response.
+  // They are reported and left unanswered for a person to answer.
+  const list = (xs) => xs.slice(0, 8).join('; ') + (xs.length > 8 ? '; and ' + (xs.length - 8) + ' more' : '');
+  if (lost.length) warnings.push(lost.length + ' answer(s) left unanswered: the destination template has no matching question (' + list(lost) + ')');
+  if (unmatched.length) warnings.push(unmatched.length + ' answer(s) left unanswered: no response in the destination has the same text (' + list(unmatched.map((u) => u.label + ': "' + u.text.slice(0, 90) + '"')) + ')');
+  const stale = unmatched.filter((u) => u.had).map((u) => u.label);
+  if (force && stale.length) warnings.push(stale.length + ' question(s) still show an earlier answer the copy could not confirm; check them by hand (' + list(stale) + ')');
+  if (tickets.length) warnings.push(tickets.length + ' question(s) were linked to a PSA ticket. ScalePad can only create a new ticket for a question, not link an existing one, so link these by hand (' + list(tickets) + ')');
   for (const cm of comments) await attempt(warnings, cm.kind + ' comment', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/questions/' + cm.id + '/comment/' + cm.kind, { method: 'PUT', body: { comment_plain_text: cm.text.slice(0, 1000) } }));
   if (detail.internal_comment) await attempt(warnings, 'Summary', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/internal-comment', { method: 'PUT', body: { internal_comment: String(detail.internal_comment).slice(0, 1000) } }));
   if (a.status === 'Completed' || a.completed_at) await attempt(warnings, 'Mark complete', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/completion-status', { method: 'PUT', body: { is_completed: true } }));
@@ -2767,7 +2799,8 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
     for (const a of await srcList(filt('assessments'), 'Assessments')) {
       const lk = dst.id + '|assessment|' + a.id;
       const ak = dst.id + '|assessmentAnswers|' + a.id; // written only once the answers are confirmed saved
-      if (ledger[lk] && ledger[ak]) { bump('assessments', 'skipped'); continue; }
+      const reapply = !!options.reapplyAnswers && !!ledger[lk];
+      if (ledger[lk] && ledger[ak] && !reapply) { bump('assessments', 'skipped'); continue; }
       try {
         const detail = (await tenantFetch('source', '/lifecycle-manager/v1/assessments/' + a.id))?.assessment;
         const repairing = !!ledger[lk];
@@ -2784,7 +2817,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
           newId = created.id;
           await record(lk, newId);
         }
-        const replay = await tenantReplayAnswers(detail, a, newId, repairing);
+        const replay = await tenantReplayAnswers(detail, a, newId, repairing, reapply);
         for (const x of replay.warnings) out.warnings.push(a.title + ' — ' + x);
         if (replay.problems.length) {
           // Not recorded as complete, so the next run repairs this copy instead of skipping or duplicating it.
@@ -3019,17 +3052,18 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
 
   if (objects.agreements) tenantPhase('Copying agreements');
   if (objects.agreements) {
-    let synced = 0; let destAgreementNames = null;
+    let synced = 0; let destAgreementNames = null; const syncedNames = [];
     const srcListDest = async (path) => { try { return await tenantPages('dest', path); } catch { return []; } };
     for (const a of await srcList('/cs/v1/agreements?' + clientFilter, 'Agreements')) {
       // PSA-synced agreements arrive through the destination's own PSA sync; only manual ones are copied.
       const looksSynced = (r) => (r.source && r.source !== 'Manual') || !!(r.external_id || r.last_synced_at || r.parent_agreement_external_id);
-      if (options.skipSyncedAgreements !== false && looksSynced(a)) { synced++; continue; }
+      const whySynced = (r) => (r.source && r.source !== 'Manual' ? 'source ' + r.source : r.external_id ? 'has a PSA id' : r.last_synced_at ? 'has a sync date' : 'has a PSA parent agreement');
+      if (options.skipSyncedAgreements !== false && looksSynced(a)) { synced++; syncedNames.push((a.name || a.id) + ' [' + whySynced(a) + ']'); continue; }
       const lk = dst.id + '|agreement|' + a.id;
       if (ledger[lk]) { bump('agreements', 'skipped'); continue; }
       try {
         const x = (await tenantFetch('source', '/cs/v1/agreements/' + a.id))?.agreement || a;
-        if (options.skipSyncedAgreements !== false && looksSynced(x)) { synced++; continue; }
+        if (options.skipSyncedAgreements !== false && looksSynced(x)) { synced++; syncedNames.push((x.name || a.name || a.id) + ' [' + whySynced(x) + ']'); continue; }
         // Duplicate guard: an agreement with the same name already on the destination client is left alone.
         if (!destAgreementNames) destAgreementNames = new Set((await srcListDest('/cs/v1/agreements?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(dst.id))).map((r) => String(r.name || r.title || '').trim().toLowerCase()));
         if (destAgreementNames.has(String(x.name || '').trim().toLowerCase())) { bump('agreements', 'skipped'); out.warnings.push('Agreement "' + x.name + '" — already exists on the destination client; not duplicated.'); continue; }
@@ -3067,7 +3101,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
       } catch (error) { bump('agreements', 'failed'); out.errors.push('Agreement "' + (a.name || a.id) + '": ' + error.message); }
       await sleep(120);
     }
-    if (synced) out.warnings.push(synced + ' PSA-synced agreement(s) skipped: they come from the destination\'s own PSA sync (Settings: "Skip PSA-synced agreements").');
+    if (synced) out.warnings.push(synced + ' PSA-synced agreement(s) skipped: they come from the destination\'s own PSA sync (Settings: "Skip PSA-synced agreements"): ' + syncedNames.slice(0, 15).join('; ') + (syncedNames.length > 15 ? '; and ' + (syncedNames.length - 15) + ' more' : ''));
   }
 
   if (objects.deliverables) tenantPhase('Copying deliverables');
@@ -3198,6 +3232,101 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
       if (!linkFailed) await record(lk, dInit);
       for (const x of w) out.warnings.push(it.name + ' — ' + x);
       bump('initiative extras', 'created');
+      await sleep(120);
+    }
+  }
+
+  if (objects.extras) tenantPhase('Linking hardware, opportunities and tickets to initiatives');
+  if (objects.extras) {
+    const norm = (v) => String(v || '').trim().toLowerCase();
+    const list = (xs) => xs.slice(0, 8).join('; ') + (xs.length > 8 ? '; and ' + (xs.length - 8) + ' more' : '');
+    let destHw = null; let destOpps = null; let destTickets = null;
+    // Hardware comes from each tenant's own integrations, so ids differ: match by serial number.
+    const hwMap = async () => {
+      if (!destHw) {
+        destHw = new Map();
+        for (const h of await tenantPages('dest', '/core/v1/assets/hardware?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(dst.id)).catch(() => [])) {
+          const k = norm(h.serial_number);
+          if (k) destHw.set(k, [...(destHw.get(k) || []), h.id]);
+        }
+      }
+      return destHw;
+    };
+    const ticketMap = async () => {
+      if (!destTickets) {
+        destTickets = new Map();
+        for (const t of await tenantPages('dest', '/core/v1/service/tickets?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(dst.id)).catch(() => [])) {
+          const k = norm(t.ticket_number).replace(/^#/, '');
+          if (k) destTickets.set(k, t.id);
+        }
+      }
+      return destTickets;
+    };
+    const srcInits = await srcList('/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id) + '&include_internal=true&include_unscheduled=true', 'Initiative links');
+    for (const it of srcInits) {
+      const dInit = dstOf('initiative', it.id);
+      const lk = dst.id + '|initiative-links|' + it.id;
+      if (!dInit) continue;
+      if (ledger[lk]) { bump('initiative links', 'skipped'); continue; }
+      const w = [];
+      let failed = false;
+      let linked = 0;
+      // Hardware
+      const assets = (await tenantFetch('source', '/cs/v1/initiatives/' + it.id + '/assets').catch(() => null))?.data || [];
+      if (assets.length) {
+        const map = await hwMap();
+        const have = new Set(((await tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/assets').catch(() => null))?.data || []).map((x) => x.id));
+        const add = []; const miss = [];
+        for (const k of assets) {
+          let sn = k.unique_key?.serial_number; let label = sn;
+          if (!sn && k.id) {
+            const r = await tenantFetch('source', '/core/v1/assets/hardware/' + encodeURIComponent(k.id)).catch(() => null);
+            const hw = r?.data || r || {};
+            sn = hw.serial_number; label = [hw.name, sn].filter(Boolean).join(' · ') || k.id;
+          }
+          const hits = sn ? map.get(norm(sn)) || [] : [];
+          if (hits.length === 1) { if (!have.has(hits[0])) add.push({ id: hits[0] }); }
+          else miss.push((label || 'a device') + (hits.length > 1 ? ' (more than one device has this serial number)' : sn ? '' : ' (no serial number)'));
+        }
+        for (let i = 0; i < add.length; i += 50) {
+          const ok = await attempt(w, 'Hardware', () => tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/assets', { method: 'PUT', body: { hardware_keys: add.slice(i, i + 50) } }));
+          if (ok) linked += add.slice(i, i + 50).length; else failed = true;
+        }
+        if (miss.length) w.push(miss.length + ' hardware asset(s) not attached: no device with the same serial number in the destination (' + list(miss) + ')');
+      }
+      // Opportunity, matched by title among the destination client's PSA opportunities.
+      const op = (await tenantFetch('source', '/cs/v1/initiatives/' + it.id + '/opportunity').catch(() => null))?.opportunity;
+      if (op) {
+        const title = op.opportunity_create_status?.title || '';
+        const cur = await tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/opportunity').catch(() => null);
+        if (!cur?.opportunity) {
+          if (!destOpps) destOpps = (await tenantFetch('dest', '/cs/v1/opportunities?client_id=' + encodeURIComponent(dst.id) + '&include_inactive=true&include_linked=true').catch(() => null))?.data || [];
+          const hits = title ? destOpps.filter((o) => norm(o.title) === norm(title)) : [];
+          if (hits.length === 1) {
+            const ok = await attempt(w, 'Opportunity "' + title + '"', () => tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/opportunities/' + encodeURIComponent(hits[0].opportunity_id), { method: 'POST' }));
+            if (ok) linked++; else failed = true;
+          } else w.push('Opportunity "' + (title || 'untitled') + '" not linked: ' + (hits.length ? hits.length + ' destination opportunities have this title' : 'no destination opportunity for this client has this title') + '. Link it by hand');
+        }
+      }
+      // PSA tickets, matched by ticket number among the destination client's tickets.
+      const tks = ((await tenantFetch('source', '/cs/v1/initiatives/' + it.id + '/tickets').catch(() => null))?.data || []).map((t) => t.ticket_link?.external_id).filter(Boolean);
+      if (tks.length) {
+        const haveT = new Set(((await tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/tickets').catch(() => null))?.data || []).map((t) => norm(t.ticket_link?.external_id)));
+        const map = await ticketMap();
+        const miss = [];
+        for (const n of tks) {
+          if (haveT.has(norm(n))) continue;
+          const id = map.get(norm(n).replace(/^#/, ''));
+          if (!id) { miss.push('#' + n); continue; }
+          const ok = await attempt(w, 'Ticket #' + n, () => tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/tickets', { method: 'PUT', body: { ticket_id: id } }));
+          if (ok) linked++; else failed = true;
+        }
+        if (miss.length) w.push(miss.length + ' ticket(s) not linked: not found for this client in the destination (' + list(miss) + ')');
+      }
+      // Recorded only once every link the API accepted has landed, so a re-run retries the failures.
+      if (!failed) await record(lk, dInit);
+      for (const x of w) out.warnings.push(it.name + ' — ' + x);
+      bump('initiative links', linked ? 'created' : 'skipped');
       await sleep(120);
     }
   }

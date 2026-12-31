@@ -364,6 +364,10 @@ async function refreshDiagnosticPermissions() {
   return state.permissionSnapshot;
 }
 
+const DIAG_NOTE_LIMIT = 2000;
+const DIAG_NOTE_BYTES = 520000;
+const DIAG_NOTE_CHARS = 800;
+
 function diagnosticNoteSnapshot() {
   const all = Array.isArray(state.issues) ? state.issues : [];
   const bySeverity = {};
@@ -374,16 +378,40 @@ function diagnosticNoteSnapshot() {
     bySeverity[severity] = (bySeverity[severity] || 0) + 1;
     byArea[area] = (byArea[area] || 0) + 1;
   }
+  // Every record keeps a line in the summary, even when its notes don't all fit.
+  const records = new Map();
+  for (const issue of all) {
+    const name = issue.item || '(none)';
+    const r = records.get(name) || { recordName: name, errors: 0, warnings: 0 };
+    if (issue.severity === 'error') r.errors += 1; else r.warnings += 1;
+    records.set(name, r);
+  }
+  const byRecord = [...records.values()];
+  // Keep notes within a size budget: errors first, then warnings, then the rest, newest first
+  // within each, then put back in the order they happened. Runs go in alphabetical order, so
+  // keeping only the newest notes used to drop the first clients.
+  const rank = (i) => (i.severity === 'error' ? 0 : i.severity === 'warning' ? 1 : 2);
+  const order = all.map((issue, index) => ({ issue, index })).sort((x, y) => rank(x.issue) - rank(y.issue) || y.index - x.index);
+  const keep = new Set();
+  let bytes = 0;
+  for (const { issue, index } of order) {
+    if (keep.size >= DIAG_NOTE_LIMIT) break;
+    const size = 160 + Math.min(String(issue.detail || '').length, DIAG_NOTE_CHARS) + String(issue.item || '').length + JSON.stringify(issue.where || null).length;
+    if (bytes + size > DIAG_NOTE_BYTES) continue;
+    bytes += size;
+    keep.add(index);
+  }
+  const picked = all.filter((_issue, index) => keep.has(index));
   return {
-    migrationNotes: all.slice(-240).map((issue) => ({
+    migrationNotes: picked.map((issue) => ({
       area: issue.area || null,
       recordName: issue.item || null,
       severity: issue.severity || 'warning',
-      detail: issue.detail || '',
+      detail: String(issue.detail || '').slice(0, DIAG_NOTE_CHARS),
       createdAt: issue.at || null,
       navigation: issue.where || null,
     })),
-    issueSummary: { total: all.length, bySeverity, byArea },
+    issueSummary: { total: all.length, included: picked.length, omitted: all.length - picked.length, bySeverity, byArea, byRecord },
     activityLog: (state.data?.events || []).slice(-30).map((event) => ({
       label: event.label || null,
       detail: event.detail || '',
@@ -1541,7 +1569,7 @@ async function loadIssues() {
 }
 
 async function saveIssues() {
-  state.issues = (state.issues || []).slice(-500);
+  state.issues = (state.issues || []).slice(-3000);
   try { await chrome.storage.local.set({ [ISSUES_KEY]: state.issues }); } catch (_e) { /* best effort */ }
   renderIssuesBadge();
   if (state.view === 'issues') renderIssues();
@@ -3003,7 +3031,7 @@ function renderTemplateResponses() {
 const TENANT_OBJECTS = {
   initiatives: 'Initiatives', goals: 'Goals', notes: 'Notes', assessments: 'Assessments',
   meetings: 'Meetings', tasks: 'Tasks', agreements: 'Agreements', deliverables: 'Deliverables',
-  extras: 'Initiative tags, links & files', clientTags: 'Client tags', clientTeam: 'Client team',
+  extras: 'Initiative tags, files, hardware & links', clientTags: 'Client tags', clientTeam: 'Client team',
 };
 // Account-wide setup, copied once per run (cross-tenant only) and matched by name.
 const TENANT_ACCOUNT = {
@@ -3335,6 +3363,13 @@ function renderTenantSettings() {
         box.addEventListener('change', () => { t.skipSyncedAgreements = box.checked; rerenderTenant(); });
         return h('label', { class: 'toggle-chip', style: 'margin-top:8px' }, box, 'Skip PSA-synced agreements (migrate manual ones only)');
       })(),
+      (() => {
+        const box = h('input', { type: 'checkbox' });
+        box.checked = !!t.reapplyAnswers;
+        box.addEventListener('change', () => { t.reapplyAnswers = box.checked; rerenderTenant(); });
+        return h('label', { class: 'toggle-chip', style: 'margin-top:8px' }, box, 'Re-apply assessment answers to assessments already copied');
+      })(),
+      t.reapplyAnswers ? h('p', { class: 'field-help', text: 'Answers are matched to the response with the same text. Use this to correct copies made before version 1.27.2. Answers changed by hand in the destination are overwritten.' }) : '',
       h('p', { class: 'field-help', text: 'Synced agreements already arrive through the destination’s own PSA integration, so copying them would create duplicates. Manually entered agreements are still migrated. Contacts, hardware and tickets also come from the destination’s integrations. Deliverables are rebuilt from their template.' })),
     cross ? h('section', { class: 'settings-group' }, h('h2', { text: 'Owners' }),
       navRow({ iconName: 'users', title: 'Owner matching', sub: 'Fallback owner: ' + (tenantFallbackName() || 'not chosen'), subTone: tenantFallbackName() ? null : 'is-warn', onClick: () => tenantGo('owners') }))
@@ -3650,7 +3685,7 @@ async function runTenantMigration() {
     if (t.objects.has('goals') && t.objects.has('initiatives')) parts.push('linkGoals');
     for (const part of parts) {
       const res = await send({ type: 'TENANT_MIGRATE_CLIENT', payload: {
-        src: item.src, dst: item.dst, objects: { [part]: true }, primaryUserId: t.ownerId, userMap: tenantUserMap(), options: { skipSyncedAgreements: t.skipSyncedAgreements !== false },
+        src: item.src, dst: item.dst, objects: { [part]: true }, primaryUserId: t.ownerId, userMap: tenantUserMap(), options: { skipSyncedAgreements: t.skipSyncedAgreements !== false, reapplyAnswers: !!t.reapplyAnswers },
       } });
       if (res.ok) {
         for (const [k, c] of Object.entries(res.data.counts || {})) {
