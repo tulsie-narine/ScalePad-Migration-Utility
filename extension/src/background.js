@@ -2553,6 +2553,13 @@ async function tenantReplayAnswers(detail, a, newId, repairing, force = false) {
     const internal = (Array.isArray(ic) ? ic : ic ? [ic] : []).map((x) => (typeof x === 'string' ? x : x?.comment_plain_text || x?.comment)).filter(Boolean).join('\n');
     if (internal) comments.push({ id: t.assessment_question_id, kind: 'internal', text: internal });
   }));
+  // ScalePad refuses answers on a completed assessment ("not in a state that allows evaluation"),
+  // which is what a re-applied copy usually is. Reopen it first; it is completed again below.
+  const wasDone = inst.status === 'Completed' || !!inst.completed_at || inst.is_completed === true;
+  let reopened = false;
+  if (wasDone && (evaluations.length || comments.length)) {
+    reopened = !!(await attempt(problems, 'Reopen to update answers', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/completion-status', { method: 'PUT', body: { is_completed: false } })));
+  }
   let sent = true;
   for (let i = 0; i < evaluations.length; i += 25) {
     const ok = await attempt(problems, 'Answers', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/evaluate', { method: 'PUT', body: { question_evaluations: evaluations.slice(i, i + 25) } }));
@@ -2574,8 +2581,9 @@ async function tenantReplayAnswers(detail, a, newId, repairing, force = false) {
   if (tickets.length) warnings.push(tickets.length + ' question(s) were linked to a PSA ticket. ScalePad can only create a new ticket for a question, not link an existing one, so link these by hand (' + list(tickets) + ')');
   for (const cm of comments) await attempt(warnings, cm.kind + ' comment', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/questions/' + cm.id + '/comment/' + cm.kind, { method: 'PUT', body: { comment_plain_text: cm.text.slice(0, 1000) } }));
   if (detail.internal_comment) await attempt(warnings, 'Summary', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/internal-comment', { method: 'PUT', body: { internal_comment: String(detail.internal_comment).slice(0, 1000) } }));
-  if (a.status === 'Completed' || a.completed_at) await attempt(warnings, 'Mark complete', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/completion-status', { method: 'PUT', body: { is_completed: true } }));
-  return { skipped: false, warnings, problems };
+  if (a.status === 'Completed' || a.completed_at || reopened) await attempt(warnings, 'Mark complete', () => tenantFetch('dest', '/lifecycle-manager/v1/assessments/' + newId + '/completion-status', { method: 'PUT', body: { is_completed: true } }));
+  // Answers go in batches, so one refusal can repeat; report each message once.
+  return { skipped: false, warnings: [...new Set(warnings)], problems: [...new Set(problems)] };
 }
 
 /**
@@ -3247,20 +3255,23 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
         destHw = new Map();
         for (const h of await tenantPages('dest', '/core/v1/assets/hardware?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(dst.id)).catch(() => [])) {
           const k = norm(h.serial_number);
-          if (k) destHw.set(k, [...(destHw.get(k) || []), h.id]);
+          if (!k) continue;
+          const list = destHw.get(k) || [];
+          if (!list.some((x) => x.id === h.id)) list.push({ id: h.id, name: norm(h.name) });
+          destHw.set(k, list);
         }
       }
       return destHw;
     };
-    const ticketMap = async () => {
-      if (!destTickets) {
-        destTickets = new Map();
-        for (const t of await tenantPages('dest', '/core/v1/service/tickets?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(dst.id)).catch(() => [])) {
-          const k = norm(t.ticket_number).replace(/^#/, '');
-          if (k) destTickets.set(k, t.id);
-        }
+    destTickets = new Map();
+    // The link takes the destination's own ticket id; the source link gives the PSA's id, which both share.
+    const ticketId = async (ext) => {
+      if (!destTickets.has(ext)) {
+        const q = (f) => tenantFetch('dest', '/cs/v1/tickets?client_id=' + encodeURIComponent(dst.id) + '&page_size=5&filter%5B' + f + '%5D=' + encodeURIComponent('eq:' + ext)).catch(() => null);
+        const hit = ((await q('external_id'))?.data || [])[0] || ((await q('ticket_number'))?.data || [])[0];
+        destTickets.set(ext, hit?.ticket_id || null);
       }
-      return destTickets;
+      return destTickets.get(ext);
     };
     const srcInits = await srcList('/lifecycle-manager/v2/initiatives?filter%5Bclient.id%5D=eq%3A' + encodeURIComponent(src.id) + '&include_internal=true&include_unscheduled=true', 'Initiative links');
     for (const it of srcInits) {
@@ -3278,21 +3289,24 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
         const have = new Set(((await tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/assets').catch(() => null))?.data || []).map((x) => x.id));
         const add = []; const miss = [];
         for (const k of assets) {
-          let sn = k.unique_key?.serial_number; let label = sn;
+          let sn = k.unique_key?.serial_number; let label = sn; let name = '';
           if (!sn && k.id) {
             const r = await tenantFetch('source', '/core/v1/assets/hardware/' + encodeURIComponent(k.id)).catch(() => null);
             const hw = r?.data || r || {};
-            sn = hw.serial_number; label = [hw.name, sn].filter(Boolean).join(' · ') || k.id;
+            sn = hw.serial_number; name = norm(hw.name); label = [hw.name, sn].filter(Boolean).join(' · ') || k.id;
           }
-          const hits = sn ? map.get(norm(sn)) || [] : [];
-          if (hits.length === 1) { if (!have.has(hits[0])) add.push({ id: hits[0] }); }
-          else miss.push((label || 'a device') + (hits.length > 1 ? ' (more than one device has this serial number)' : sn ? '' : ' (no serial number)'));
+          let hits = sn ? map.get(norm(sn)) || [] : [];
+          if (hits.length > 1 && name) { const named = hits.filter((x) => x.name === name); if (named.length) hits = named; }
+          // The same device synced twice (for example from the RMM and the PSA) keeps its name: either record is it.
+          if (hits.length > 1 && name && hits.every((x) => x.name === name)) hits = [hits[0]];
+          if (hits.length === 1) { if (!have.has(hits[0].id)) add.push({ id: hits[0].id }); }
+          else miss.push((label || 'a device') + (hits.length > 1 ? ' (' + hits.length + ' destination devices share this serial number and none has the same name)' : sn ? '' : ' (no serial number)'));
         }
         for (let i = 0; i < add.length; i += 50) {
           const ok = await attempt(w, 'Hardware', () => tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/assets', { method: 'PUT', body: { hardware_keys: add.slice(i, i + 50) } }));
           if (ok) linked += add.slice(i, i + 50).length; else failed = true;
         }
-        if (miss.length) w.push(miss.length + ' hardware asset(s) not attached: no device with the same serial number in the destination (' + list(miss) + ')');
+        if (miss.length) w.push(miss.length + ' hardware asset(s) not attached; attach them by hand (' + list(miss) + ')');
       }
       // Opportunity, matched by title among the destination client's PSA opportunities.
       const op = (await tenantFetch('source', '/cs/v1/initiatives/' + it.id + '/opportunity').catch(() => null))?.opportunity;
@@ -3312,11 +3326,10 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
       const tks = ((await tenantFetch('source', '/cs/v1/initiatives/' + it.id + '/tickets').catch(() => null))?.data || []).map((t) => t.ticket_link?.external_id).filter(Boolean);
       if (tks.length) {
         const haveT = new Set(((await tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/tickets').catch(() => null))?.data || []).map((t) => norm(t.ticket_link?.external_id)));
-        const map = await ticketMap();
         const miss = [];
         for (const n of tks) {
           if (haveT.has(norm(n))) continue;
-          const id = map.get(norm(n).replace(/^#/, ''));
+          const id = await ticketId(String(n).replace(/^#/, ''));
           if (!id) { miss.push('#' + n); continue; }
           const ok = await attempt(w, 'Ticket #' + n, () => tenantFetch('dest', '/cs/v1/initiatives/' + dInit + '/tickets', { method: 'PUT', body: { ticket_id: id } }));
           if (ok) linked++; else failed = true;

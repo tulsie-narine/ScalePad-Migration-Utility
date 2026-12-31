@@ -3366,10 +3366,10 @@ function renderTenantSettings() {
       (() => {
         const box = h('input', { type: 'checkbox' });
         box.checked = !!t.reapplyAnswers;
-        box.addEventListener('change', () => { t.reapplyAnswers = box.checked; rerenderTenant(); });
+        box.addEventListener('change', () => { t.reapplyAnswers = box.checked; if (box.checked) t.objects.add('assessments'); rerenderTenant(); });
         return h('label', { class: 'toggle-chip', style: 'margin-top:8px' }, box, 'Re-apply assessment answers to assessments already copied');
       })(),
-      t.reapplyAnswers ? h('p', { class: 'field-help', text: 'Answers are matched to the response with the same text. Use this to correct copies made before version 1.27.2. Answers changed by hand in the destination are overwritten.' }) : '',
+      t.reapplyAnswers ? h('p', { class: 'field-help', text: 'Runs with Assessments. Answers are matched to the response with the same text. Use this to correct copies made before version 1.27.2. Answers changed by hand in the destination are overwritten, and completed assessments are reopened, updated and completed again.' }) : '',
       h('p', { class: 'field-help', text: 'Synced agreements already arrive through the destination’s own PSA integration, so copying them would create duplicates. Manually entered agreements are still migrated. Contacts, hardware and tickets also come from the destination’s integrations. Deliverables are rebuilt from their template.' })),
     cross ? h('section', { class: 'settings-group' }, h('h2', { text: 'Owners' }),
       navRow({ iconName: 'users', title: 'Owner matching', sub: 'Fallback owner: ' + (tenantFallbackName() || 'not chosen'), subTone: tenantFallbackName() ? null : 'is-warn', onClick: () => tenantGo('owners') }))
