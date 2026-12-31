@@ -83,15 +83,17 @@ window.MIGRATION_SOURCES = [
     product: 'quoter', // destination ScalePad product
     task: 'migrate',
     name: 'ConnectWise CPQ',
-    tagline: 'Quote templates into Quoter',
-    description: 'Move your ConnectWise CPQ quote templates into Quoter.',
+    tagline: 'Quotes, templates, products and history into Quoter and ScalePad CS',
+    description: 'Recreate open quotes and templates as Quoter draft quotes, add your products to the Quoter catalog, and keep past quotes as ScalePad CS initiatives.',
     destination: 'Quoter',
     fallback: 'CW',
     logo: '../icons/connectwise-cpq-logo.png',
     origins: ['https://*.quosalsell.com/*'],
     match: /\.quosalsell\.com\//i,
+    // Reads CPQ through the signed-in CPQ tab (cpq-panel.js), replaying CPQ's own calls; nothing is
+    // written to CPQ. Writes go through the ScalePad API key in Settings (cpq.js, cpq-lib.js).
     startUrl: 'https://sellapp.quosalsell.com/',
-    status: 'planned',
+    status: 'building', // ported from the CPQ migrator; not yet run against a live CPQ account
   },
   {
     id: 'vanta',

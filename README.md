@@ -31,7 +31,8 @@
   - [Lifecycle Insights comparison report](#lifecycle-insights-comparison-report)
   - [Vanta → ControlMap](#vanta--controlmap)
   - [Drata → ControlMap](#drata--controlmap)
-  - [Coming soon: vCIO Toolbox and ConnectWise CPQ](#coming-soon)
+  - [ConnectWise CPQ → Quoter and ScalePad CS](#connectwise-cpq--quoter-and-scalepad-cs)
+  - [Coming soon: vCIO Toolbox](#coming-soon)
 - [ScalePad utilities](#scalepad-utilities)
 - [Checking results and fixing issues](#checking-results-and-fixing-issues)
 - [Privacy and security](#privacy-and-security)
@@ -55,7 +56,7 @@ The Migration Utility is a workspace in Chrome's side panel. Sign in to the tool
 | **Vanta** | ControlMap | Controls, evidence and files, policies, risks, vendors | 🧪 In progress |
 | **Drata** | ControlMap | Controls with readiness, policies with text, evidence and files, risks, vendors | 🧪 In progress |
 | **vCIO Toolbox** | ScalePad CS | Planning and client strategy | 🕒 Coming soon |
-| **ConnectWise CPQ** | Quoter | Quote templates | 🕒 Coming soon |
+| **ConnectWise CPQ** | Quoter and ScalePad CS | Open quotes and templates as Quoter draft quotes, products as Quoter items, past quotes as ScalePad CS initiatives | 🧪 In progress |
 
 **Move between tenants**
 
@@ -347,19 +348,34 @@ Policies, evidence and risks link to their controls only when Controls are migra
 
 Not migrated: frameworks (enable them on the ControlMap client first), personnel and compliance checks, devices, assets, monitoring test logic, audits, vendor documents.
 
+### ConnectWise CPQ → Quoter and ScalePad CS
+
+**In progress:** built from the ConnectWise CPQ migrator and tested on sample data, not yet run against a live CPQ account. Start with the **test run** (on by default).
+
+CPQ is read through your **signed-in CPQ tab**, the same way the CPQ web app reads itself, so no CPQ password or API key is needed and nothing in CPQ is changed. Everything is written with the **ScalePad API key in Settings**, which needs access to Quoter as well as ScalePad CS. Quoter's clients are your ScalePad clients, so one client match covers both.
+
+1. **Connect.** Open ConnectWise CPQ (`*.quosalsell.com`) in this browser and sign in. In the panel, click **ConnectWise CPQ**, **Allow Page Access**, then **Read from CPQ**. Open quotes and templates are read in full; tick **Read line items for past quotes too** to give past quotes' initiatives their amounts (slower).
+2. **Choose what to migrate.** Pick the record types, the **default Quoter template**, and a Quoter template for each CPQ print layout (a template with the same name is picked for you). Template drafts need a client and contact email (usually your own company). For past quotes, pick the statuses and an optional start date.
+3. **Match clients.** Each CPQ customer is matched to the ScalePad client with the same name (legal suffixes and punctuation ignored; a close match needs a clear winner). Pick a client, or **Don't migrate this customer**.
+4. **Review.** A dry run shows what will be created, each draft's sections, lines and totals, and what is skipped and why. Nothing is written yet.
+5. **Migrate.** Records go a few at a time. If ScalePad gets busy the run waits (30 s, 1 min, 3 min) and then pauses itself; **Resume** carries on. Keep the panel open: closing or reloading it mid-run asks first, and if it does close, reopening it says the run stopped partway and offers **Resume**. Nothing is created twice.
+6. **Results.** What was created, plain-language notes on anything that needs a look, **Retry** for failed or partial records, **Download report** (CSV), and after a test run **Migrate the rest**.
+
+| ConnectWise CPQ | Becomes | Notes |
+|---|---|---|
+| Open (Active) quotes | Quoter **draft quotes** with one section per CPQ tab and its line items | Created from the Quoter template for the quote's CPQ print layout. A CPQ cover letter becomes the draft's intro. Quoter's API has no optional or pick-one flag yet, so optional tabs and lines get "(Optional)" and alternatives "(Option A)" in their names, and count toward the total. Quantity 0 lines go in as quantity 1. Bundles stay one line with their contents in its description. Discounts become an amount off the largest line. Quotes with no contact email are skipped. |
+| Quote templates | Quoter draft quotes named "TEMPLATE: …" | Quoter's API can't create templates yet. Copy the draft to start a quote, or save it as a template in Quoter. |
+| Products on quotes and templates | Quoter catalog items | Items already in Quoter with the same part number, SKU or name are reused. Missing categories are created; the fallback is "Migrated from CPQ". |
+| Won, lost and expired quotes | ScalePad CS **initiatives** | Internal (your team only) unless you untick it. Won → Completed, lost and expired → Declined. Roadmap quarter from the close date. Optional and unpicked lines are left out. A link back to the CPQ quote is added. |
+
+Anything Quoter refuses is retried in simpler forms (plain section names; then each line on its own, without extras, then as a no-charge placeholder with its CPQ details), so one bad line never stops a quote. The ledger of what was created is kept in this browser and in **Settings › Backup**, so a stopped or repeated run never creates a record twice.
+
+Not yet: **quote PDFs**. The CPQ call that downloads a quote's PDF hasn't been captured, so past quotes come without one, and are left out unless you tick **Include quotes without a PDF**.
+
 <a id="coming-soon"></a>
-### Coming soon: vCIO Toolbox and ConnectWise CPQ
+### Coming soon: vCIO Toolbox
 
-<img src="docs/images/coming-soon-cpq.png" alt="ConnectWise CPQ, coming soon" width="300" align="right">
-
-Both appear in the panel with a **Coming soon** badge.
-
-- **vCIO Toolbox → ScalePad CS:** planning and client strategy.
-- **ConnectWise CPQ → Quoter:** your CPQ **quote templates** moved into Quoter.
-
-Their pages show how the migration will work. The full migration isn't built yet.
-
-<br clear="right">
+It appears in the panel with a **Coming soon** badge: planning and client strategy into ScalePad CS. Its page shows how the migration will work.
 
 ---
 
@@ -548,7 +564,7 @@ Every item is also collected in **Migration issues**: the number on the **Apps**
 
 - **Your source-app password is never seen or stored.** The utility works inside your own signed-in browser tab, and the session stays in that page.
 - **The ScalePad API key** is stored only in this browser profile and is sent only to `api.scalepad.com`.
-- **Source apps are read-only.** Nothing in Propel, MyITProcess, Strategy Overview or Lifecycle Insights is changed. The Lifecycle Insights migration writes to ScalePad CS only with your API key; the report only reads ScalePad CS, and without an API key it reads through your signed-in `lm.scalepad.com` tab, borrowing that page's session in page memory only.
+- **Source apps are read-only.** Nothing in Propel, MyITProcess, Strategy Overview, Lifecycle Insights or ConnectWise CPQ is changed. The Lifecycle Insights migration writes to ScalePad CS only with your API key; the report only reads ScalePad CS, and without an API key it reads through your signed-in `lm.scalepad.com` tab, borrowing that page's session in page memory only.
 - **Site access is opt-in.** Chrome asks before the utility can read each site, and you can remove access any time in `chrome://extensions`.
 - **Support reports are sanitized before delivery.** Secrets, tokens, cookies, passwords and URLs are redacted. Customer or record names are excluded unless the user explicitly opts in. Reports are sent through the support relay; the Mailgun key is never stored in the extension.
 
@@ -637,10 +653,14 @@ extension/
     ├── lci-report.js           Lifecycle Insights comparison report (panel UI)
     ├── lci-migrate.js          Lifecycle Insights migration (panel UI)
     ├── lci-migrate-bg.js       Lifecycle Insights migration writer (background, API key)
+    ├── cpq-lib.js              ConnectWise CPQ reader, mapping and Quoter/ScalePad CS loaders (generated by tools/port-cpq.mjs)
+    ├── cpq-panel.js            ConnectWise CPQ migration (panel UI, dry run)
+    ├── cpq.js                  ConnectWise CPQ migration writer (background, API key, ledger)
     ├── lm-auth-hook.js         ScalePad CS web app session hook (page world)
     ├── background.js           ScalePad API calls, migration writes, ledgers, utilities
     └── sidepanel-context.js    Active-page context capture
 docs/images/                    Screenshots used in this README
+tools/port-cpq.mjs              Rebuilds cpq-lib.js from a clone of the CPQ migrator repo
 ```
 
 **How sources plug in:** each source adapter runs inside the signed-in tab, reads that app's own data API, and returns records in one shared shape. Template creation, client matching, filters, the migration ledger, outcome summaries and the issues centre are shared by every source.
@@ -655,4 +675,7 @@ node --check extension/src/myitp.js
 node --check extension/src/so.js
 node --check extension/src/lci.js
 node --check extension/src/lci-report.js
+node --check extension/src/cpq-lib.js
+node --check extension/src/cpq-panel.js
+node --check extension/src/cpq.js
 ```

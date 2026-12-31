@@ -1,4 +1,4 @@
-importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js', 'cw-setup.js', 'lci.js', 'lci-migrate-bg.js');
+importScripts('propel.js', 'myitp.js', 'so.js', 'vanta.js', 'drata.js', 'halo-setup.js', 'at-setup.js', 'cw-setup.js', 'lci.js', 'lci-migrate-bg.js', 'cpq-lib.js', 'cpq.js');
 
 const API_BASE = 'https://api.scalepad.com';
 const DIAGNOSTIC_ENDPOINT = 'https://scalepad-migration-support.tulsie.workers.dev/api/v1/diagnostic-reports';
@@ -3423,7 +3423,7 @@ async function tenantMigrateClient({ src, dst, objects, primaryUserId, userMap, 
 
 const BACKUP_KIND = 'scalepad-migration-utility-backup';
 // Everything that stops a re-run from duplicating work.
-const BACKUP_LEDGER_KEYS = ['propelMigrationLedger', 'controlmapTenantLedger', 'tenantMigrationLedger', 'controlmapSyncItems', 'vantaMigrationLedger', 'drataMigrationLedger', 'lciMigrationLedger'];
+const BACKUP_LEDGER_KEYS = ['propelMigrationLedger', 'controlmapTenantLedger', 'tenantMigrationLedger', 'controlmapSyncItems', 'vantaMigrationLedger', 'drataMigrationLedger', 'lciMigrationLedger', 'cpqMigrationLedger'];
 const BACKUP_SETTING_KEYS = ['evaluateUserId', 'uiPrefs'];
 const BACKUP_SETTING_PREFIXES = ['propelClientMap']; // saved client matches, one key per source
 
@@ -3707,6 +3707,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return sendResponse({ ok: true, data: await self.Drata.drataPreflight(message.payload || {}) });
         case 'DRATA_MIGRATE_STEP':
           return sendResponse({ ok: true, data: await self.Drata.drataStep(message.payload || {}) });
+        case 'CPQ_LOOKUPS':
+        case 'CPQ_LEDGER':
+        case 'CPQ_RUN':
+        case 'CPQ_FORGET':
+          return sendResponse({ ok: true, data: await cpqHandle(message) });
         case 'VANTA_STATUS':
           return sendResponse({ ok: true, data: await self.Vanta.vantaStatus() });
         case 'VANTA_CONNECT':
